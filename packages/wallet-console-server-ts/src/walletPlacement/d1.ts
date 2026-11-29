@@ -238,7 +238,11 @@ export class D1WalletHomeDirectory {
         `SELECT wallet_homes.*,
               EXISTS (SELECT 1 FROM tenant_deployment_cutovers
                 WHERE deployment_lane = ?7
-                  AND state_kind IN ('awaiting_browser_credential', 'ready')) AS setup_paused
+                  AND state_kind IN ('awaiting_browser_credential', 'ready')) AS setup_paused,
+              EXISTS (SELECT 1 FROM wallet_home_replaced_registrations replaced
+                WHERE replaced.namespace = ?1 AND replaced.organization_id = ?2
+                  AND replaced.project_id = ?3 AND replaced.environment_id = ?4
+                  AND replaced.registration_id = ?6) AS replaced
        FROM wallet_homes WHERE namespace = ?1 AND organization_id = ?2
        AND project_id = ?3 AND environment_id = ?4
        AND (wallet_id = ?5 OR registration_id = ?6)
@@ -269,6 +273,9 @@ export class D1WalletHomeDirectory {
       throw new WalletPlacementError('invalid_record', 'Wallet home reservation disappeared');
     }
     const assignment = walletHomeAssignmentFromRow(row);
+    if (row.replaced === 1) {
+      return { ok: false, code: 'registration_cancelled', assignment };
+    }
     if (input.allocation === 'provided' && !assignment.wallet.matches(wallet)) {
       return { ok: false, code: 'registration_conflict', assignment };
     }
@@ -312,7 +319,11 @@ export class D1WalletHomeDirectory {
            state = 'reserved', completed_at_ms = NULL
          WHERE namespace = ?1 AND organization_id = ?2 AND project_id = ?3 AND environment_id = ?4
            AND wallet_id = ?5 AND allocation = 'provided' AND state = 'cancelled'
-           AND placement_state = 'active'
+           AND placement_state = 'active' AND registration_id != ?6
+           AND NOT EXISTS (SELECT 1 FROM wallet_home_replaced_registrations replaced
+             WHERE replaced.namespace = ?1 AND replaced.organization_id = ?2
+               AND replaced.project_id = ?3 AND replaced.environment_id = ?4
+               AND replaced.registration_id = ?6)
            AND NOT EXISTS (SELECT 1 FROM wallet_homes other
              WHERE other.namespace = ?1 AND other.ceremony_id = ?8)
            AND NOT EXISTS (SELECT 1 FROM wallet_homes other
@@ -378,7 +389,7 @@ export class D1WalletHomeDirectory {
            WHERE locator.namespace = ?1 AND locator.organization_id = ?2 AND locator.project_id = ?3
              AND locator.environment_id = ?4 AND locator.wallet_id = ?5
              AND locator.kind = 'credential' AND locator.digest = ?12 AND locator.expires_at_ms = ?13))
-         AND (?10 != 'cancelled' OR NOT EXISTS (
+         AND (?10 != 'cancelled' OR wallet_id GLOB 'acct_*' OR NOT EXISTS (
            SELECT 1 FROM wallet_passkey_claims claim
            WHERE claim.namespace = ?1 AND claim.organization_id = ?2 AND claim.project_id = ?3
              AND claim.environment_id = ?4 AND claim.wallet_id = ?5))

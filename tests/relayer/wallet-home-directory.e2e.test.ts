@@ -220,6 +220,17 @@ async function verifyAccountSetupRestart(runtime: Miniflare): Promise<void> {
       registrationAllocation: { ceremonyId: first.registrationAllocation.ceremonyId },
     },
   });
+  // The passkey of an account can be claimed already. Its home reports the cancellation after it
+  // committed it, so the claim needs no reconciliation.
+  const database = await runtime.getD1Database('CONSOLE_DB', 'ingress-a');
+  await database
+    .prepare(
+      `INSERT INTO wallet_passkey_claims
+        (namespace, organization_id, project_id, environment_id, rp_id, credential_id, wallet_id)
+       VALUES ('shared', 'owner', 'project', 'project:dev', 'localhost', 'account-passkey', ?)`,
+    )
+    .bind(walletId)
+    .run();
   expect((await call(runtime, await completion(first, 'cancelled'))).status).toBe(200);
 
   const restarted = await call(runtime, next('second'));
@@ -236,6 +247,10 @@ async function verifyAccountSetupRestart(runtime: Miniflare): Promise<void> {
   });
   const replayed = await call(runtime, next('second'));
   expect(await replayed.json()).toMatchObject({ ok: true, disposition: 'reused' });
+  // A late request of the first setup replaces nothing.
+  const late = await call(runtime, first);
+  expect(late.status).toBe(409);
+  expect(await late.json()).toMatchObject({ code: 'registration_cancelled' });
   // The cancelled ceremony names no home, and cannot complete the wallet.
   const old = await serviceCall(runtime, 'registration-home', {
     ceremonyId: first.registrationAllocation.ceremonyId,

@@ -1,5 +1,55 @@
 -- The wallet of a Seams Auth account has one ID. When the wallet's home cancelled a setup that had no
--- proof, the next setup of the account takes the same home, with a ceremony of its own.
+-- NEAR key, the next setup of the account takes the same home, with a ceremony of its own. A request
+-- of the replaced setup that arrives later must replace nothing, so its registration stays on record.
+CREATE TABLE wallet_home_replaced_registrations (
+  namespace TEXT NOT NULL,
+  organization_id TEXT NOT NULL,
+  project_id TEXT NOT NULL,
+  environment_id TEXT NOT NULL,
+  registration_id TEXT NOT NULL,
+  wallet_id TEXT NOT NULL CHECK (wallet_id GLOB 'acct_*'),
+  ceremony_id TEXT NOT NULL,
+  PRIMARY KEY (namespace, organization_id, project_id, environment_id, registration_id)
+);
+
+CREATE TRIGGER wallet_home_restarted
+AFTER UPDATE OF ceremony_id ON wallet_homes
+WHEN NEW.ceremony_id != OLD.ceremony_id
+BEGIN
+  INSERT INTO wallet_home_replaced_registrations
+    (namespace, organization_id, project_id, environment_id, registration_id, wallet_id, ceremony_id)
+  VALUES (OLD.namespace, OLD.organization_id, OLD.project_id, OLD.environment_id,
+    OLD.registration_id, OLD.wallet_id, OLD.ceremony_id);
+END;
+
+CREATE TRIGGER wallet_home_restart_is_new
+BEFORE UPDATE OF ceremony_id ON wallet_homes
+WHEN NEW.ceremony_id != OLD.ceremony_id AND (
+  NEW.registration_id = OLD.registration_id OR EXISTS (
+    SELECT 1 FROM wallet_home_replaced_registrations replaced
+    WHERE replaced.namespace = NEW.namespace AND replaced.organization_id = NEW.organization_id
+      AND replaced.project_id = NEW.project_id AND replaced.environment_id = NEW.environment_id
+      AND (replaced.registration_id = NEW.registration_id
+        OR replaced.ceremony_id = NEW.ceremony_id)))
+BEGIN
+  SELECT RAISE(ABORT, 'wallet registration was replaced');
+END;
+
+-- The home of an account's wallet commits the cancellation before it reports it, so a claim of the
+-- passkey needs no reconciliation. The claim names the same wallet again in the next setup.
+DROP TRIGGER wallet_home_cancel_requires_no_passkey_claim;
+CREATE TRIGGER wallet_home_cancel_requires_no_passkey_claim
+BEFORE UPDATE OF state ON wallet_homes
+WHEN NEW.state = 'cancelled' AND NEW.wallet_id NOT GLOB 'acct_*' AND EXISTS (
+  SELECT 1 FROM wallet_passkey_claims claim
+  WHERE claim.namespace = NEW.namespace AND claim.organization_id = NEW.organization_id
+    AND claim.project_id = NEW.project_id AND claim.environment_id = NEW.environment_id
+    AND claim.wallet_id = NEW.wallet_id
+)
+BEGIN
+  SELECT RAISE(ABORT, 'passkey claim requires regional reconciliation before cancellation');
+END;
+
 DROP TRIGGER wallet_homes_identity_immutable;
 CREATE TRIGGER wallet_homes_identity_immutable
 BEFORE UPDATE ON wallet_homes
