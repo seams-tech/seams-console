@@ -1,4 +1,5 @@
 import {
+  parseWalletId,
   unavailableRegistrationContext,
   type WalletRegistrationContextResult,
   type WalletRegistrationContextResolver,
@@ -16,6 +17,7 @@ import {
 } from '@seams/host/cloud-host';
 import type { TenantRuntimeWriterV1 } from '../tenantDeployment/resourceVerification';
 import {
+  isAccountWalletId,
   RegistrationSetupAllocation,
   WalletHomeCatalog,
   WalletPlacementError,
@@ -23,6 +25,7 @@ import {
   type WalletRegion,
   type WalletHome,
   type WalletHomeAssignment,
+  type WalletHomeReservation,
 } from './home';
 import { WalletHomeServiceClient } from './serviceClient';
 
@@ -30,8 +33,36 @@ type SetupInput = Parameters<WalletRegistrationReservationAuthority['reserve']>[
 type SetupResult = Awaited<ReturnType<WalletRegistrationReservationAuthority['reserve']>>;
 
 type ResolvedSetupHome =
-  | { readonly ok: true; readonly assignment: WalletHomeAssignment }
-  | { readonly ok: false; readonly code: string; readonly message: string };
+  | {
+      readonly ok: true;
+      readonly assignment: WalletHomeAssignment;
+      readonly code?: never;
+      readonly message?: never;
+      readonly unfinished?: never;
+    }
+  | {
+      readonly ok: false;
+      readonly code: string;
+      readonly message: string;
+      /** A setup of the account that holds the wallet. Its home can cancel it, if it has no proof. */
+      readonly unfinished?: WalletHomeAssignment;
+      readonly assignment?: never;
+    };
+
+function resolvedSetupHome(reservation: WalletHomeReservation): ResolvedSetupHome {
+  if (reservation.ok) return { ok: true, assignment: reservation.assignment };
+  const { code, assignment } = reservation;
+  const holds =
+    code === 'wallet_conflict' &&
+    assignment?.state === 'reserved' &&
+    isAccountWalletId(assignment.wallet.walletId);
+  return {
+    ok: false,
+    code,
+    message: 'Registration reservation was rejected',
+    ...(holds ? { unfinished: assignment } : {}),
+  };
+}
 
 export class ConsoleRegistrationHomeAdmission implements WalletRegistrationReservationAuthority {
   private routedCeremony: Awaited<ReturnType<WalletHomeServiceClient['resolveRegistrationHome']>> =
@@ -116,9 +147,7 @@ export class ConsoleRegistrationHomeAdmission implements WalletRegistrationReser
       this.lastReservation = {
         operationId: input.registration.registrationOperationId,
         digest: result.digest,
-        result: reservation.ok
-          ? { ok: true, assignment: reservation.assignment }
-          : { ok: false, code: reservation.code, message: 'Registration reservation was rejected' },
+        result: resolvedSetupHome(reservation),
       };
       return result.context;
     } catch {
@@ -176,9 +205,7 @@ export class ConsoleRegistrationHomeAdmission implements WalletRegistrationReser
       input.request.wallet?.kind === 'provided'
         ? await client.reserve({ ...common, allocation: 'provided', wallet })
         : await client.reserve({ ...common, allocation: 'server_allocated', candidate: wallet });
-    const resolved: ResolvedSetupHome = result.ok
-      ? { ok: true, assignment: result.assignment }
-      : { ok: false, code: result.code, message: 'Registration reservation was rejected' };
+    const resolved = resolvedSetupHome(result);
     this.lastReservation = {
       operationId: input.request.registrationOperationId,
       digest,
@@ -196,7 +223,17 @@ export class ConsoleRegistrationHomeAdmission implements WalletRegistrationReser
 
   async reserve(input: SetupInput): Promise<SetupResult> {
     const result = await this.resolveSetup(input);
-    if (!result.ok) return result;
+    if (!result.ok) {
+      const { unfinished, ...refusal } = result;
+      if (!unfinished || !this.isLocal(unfinished.home)) return refusal;
+      const { registrationAllocation, wallet, ownershipGeneration } = unfinished;
+      const walletId = parseWalletId(wallet.walletId);
+      if (!walletId.ok) return refusal;
+      const { ceremonyId } = registrationAllocation;
+      const held = { walletId: walletId.value, ceremonyId, ownershipGeneration };
+      const conflict = { ...refusal, unfinished: held };
+      return conflict;
+    }
     const assignment = result.assignment;
     if (assignment.state === 'cancelled') {
       return {
@@ -305,6 +342,8 @@ export class ConsoleRegistrationHomeAdmission implements WalletRegistrationReser
   ): Promise<Awaited<ReturnType<WalletRegistrationReservationAuthority['complete']>>> {
     const client = this.client();
     const catalog = WalletHomeCatalog.parse(JSON.parse(this.options.catalogJson));
+    // A completion changes what the directory answers to the same reservation.
+    this.lastReservation = null;
     try {
       const completion = {
         wallet: WalletOwnershipKey.parse({ ...this.options.scope, walletId: input.walletId }),

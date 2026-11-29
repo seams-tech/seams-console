@@ -6,6 +6,7 @@ import {
   type D1ResultLike,
 } from '@seams/host/cloud-host';
 import {
+  isAccountWalletId,
   RegistrationSetupAllocation,
   WalletHome,
   WalletHomeCatalog,
@@ -226,8 +227,12 @@ export class D1WalletHomeDirectory {
         deploymentLane,
       )
       .first<Record<string, unknown>>();
+    const restarted = inserted
+      ? null
+      : await this.restart(input, { registrationId, deploymentLane, digest, nowMs });
     const row =
       inserted ??
+      restarted ??
       (await queryD1One(
         this.database,
         `SELECT wallet_homes.*,
@@ -279,9 +284,60 @@ export class D1WalletHomeDirectory {
     // A retry from another region retains the first committed home.
     return {
       ok: true,
-      disposition: inserted ? 'reserved' : 'reused',
+      disposition: inserted || restarted ? 'reserved' : 'reused',
       assignment,
     };
+  }
+
+  /**
+   * The next setup of an account, when the wallet's home cancelled the one before. It takes the same
+   * home, whose fences hold the cancelled ceremony.
+   */
+  private async restart(
+    input: WalletHomeReservationInput,
+    checked: {
+      readonly registrationId: string;
+      readonly deploymentLane: string;
+      readonly digest: string;
+      readonly nowMs: number;
+    },
+  ): Promise<Record<string, unknown> | null> {
+    if (input.allocation !== 'provided' || !isAccountWalletId(input.wallet.walletId)) return null;
+    const allocation = input.proposedRegistrationAllocation;
+    return await this.database
+      .prepare(
+        `UPDATE wallet_homes SET registration_id = ?6, request_digest = ?7, ceremony_id = ?8,
+           preparation_id = ?9, wallet_authority_id = ?10, device_id = ?11,
+           wallet_auth_method_id = ?12, reserved_at_ms = MAX(?13, completed_at_ms),
+           state = 'reserved', completed_at_ms = NULL
+         WHERE namespace = ?1 AND organization_id = ?2 AND project_id = ?3 AND environment_id = ?4
+           AND wallet_id = ?5 AND allocation = 'provided' AND state = 'cancelled'
+           AND placement_state = 'active'
+           AND NOT EXISTS (SELECT 1 FROM wallet_homes other
+             WHERE other.namespace = ?1 AND other.ceremony_id = ?8)
+           AND NOT EXISTS (SELECT 1 FROM wallet_homes other
+             WHERE other.namespace = ?1 AND other.organization_id = ?2 AND other.project_id = ?3
+               AND other.environment_id = ?4 AND other.registration_id = ?6
+               AND other.wallet_id != ?5)
+           AND NOT EXISTS (SELECT 1 FROM tenant_deployment_cutovers
+             WHERE deployment_lane = ?14 AND state_kind IN ('awaiting_browser_credential', 'ready'))
+           AND NOT EXISTS (${PRODUCTION_PAUSED_SQL})
+         RETURNING *, 0 AS setup_paused`,
+      )
+      .bind(
+        ...scopeBindings(input.wallet),
+        input.wallet.walletId,
+        checked.registrationId,
+        checked.digest,
+        allocation.ceremonyId,
+        allocation.preparationId,
+        allocation.walletAuthorityId,
+        allocation.deviceId,
+        storedWalletMethodId(allocation.walletAuthMethodId),
+        checked.nowMs,
+        checked.deploymentLane,
+      )
+      .first<Record<string, unknown>>();
   }
 
   async complete(

@@ -293,6 +293,11 @@ export function walletMethodIdOfRow(stored: unknown): unknown {
     : stored;
 }
 
+/** The wallet of a Seams Auth account. Its ID is the account ID, so a second setup has the same ID. */
+export function isAccountWalletId(walletId: string): boolean {
+  return /^acct_[A-Za-z0-9_-]{22}$/u.test(walletId);
+}
+
 function allocationId(raw: unknown, pattern: RegExp): string {
   if (typeof raw !== 'string' || !pattern.test(raw)) {
     throw new WalletPlacementError('invalid_input', 'Registration allocation identity is invalid');

@@ -73,9 +73,13 @@ export class ConsoleRegistrationSetupDispatcher implements WalletRegistrationSet
 
   async dispatch(input: Parameters<WalletRegistrationSetupDispatcher['dispatch']>[0]) {
     const resolved = await this.authority.resolveSetup(input);
-    if (!resolved.ok) return { status: 409, body: resolved };
-    if (this.authority.isLocal(resolved.assignment.home)) return null;
-    const response = await this.transport.forward(resolved.assignment.home, this.original);
+    const held = resolved.ok ? resolved.assignment : resolved.unfinished;
+    if (!held) {
+      return { status: 409, body: { ok: false, code: resolved.code, message: resolved.message } };
+    }
+    // The home that holds an unfinished setup decides if this setup replaces it.
+    if (this.authority.isLocal(held.home)) return null;
+    const response = await this.transport.forward(held.home, this.original);
     const body: unknown = await response.json().catch(() => null);
     if (body === null || typeof body !== 'object' || Array.isArray(body)) {
       return { status: 502, body: { ok: false, code: 'regional_gateway_invalid_response' } };

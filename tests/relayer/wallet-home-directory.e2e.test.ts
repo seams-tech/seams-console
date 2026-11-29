@@ -199,6 +199,70 @@ async function verifyRoutedRegistrationAdmission(runtime: Miniflare) {
   return observations;
 }
 
+/** The next setup of an account takes the home that cancelled the one before, and no other does. */
+async function verifyAccountSetupRestart(runtime: Miniflare): Promise<void> {
+  const walletId = 'acct_restartABCDEFGHIJKLMNO';
+  const first = reservation(walletId, homes[1]);
+  const next = (name: string) => ({
+    ...reservation(`${walletId}-${name}`, homes[0]),
+    wallet: first.wallet,
+    requestDigest: 'b'.repeat(64),
+  });
+  expect((await call(runtime, first)).status).toBe(200);
+
+  // A setup that is not cancelled holds the wallet. The directory names it, and its home decides.
+  const held = await call(runtime, next('second'));
+  expect(held.status).toBe(409);
+  expect(await held.json()).toMatchObject({
+    code: 'wallet_conflict',
+    assignment: {
+      state: 'reserved',
+      registrationAllocation: { ceremonyId: first.registrationAllocation.ceremonyId },
+    },
+  });
+  expect((await call(runtime, await completion(first, 'cancelled'))).status).toBe(200);
+
+  const restarted = await call(runtime, next('second'));
+  expect(restarted.status).toBe(200);
+  expect(await restarted.json()).toMatchObject({
+    disposition: 'reserved',
+    assignment: {
+      state: 'reserved',
+      home: homes[1],
+      ownershipGeneration: 1,
+      registrationId: `register-${walletId}-second`,
+      registrationAllocation: { ceremonyId: `wrc_${walletId}-second` },
+    },
+  });
+  const replayed = await call(runtime, next('second'));
+  expect(await replayed.json()).toMatchObject({ ok: true, disposition: 'reused' });
+  // The cancelled ceremony names no home, and cannot complete the wallet.
+  const old = await serviceCall(runtime, 'registration-home', {
+    ceremonyId: first.registrationAllocation.ceremonyId,
+  });
+  expect(old.status).toBe(404);
+  expect((await call(runtime, await completion(first, 'established'))).status).toBe(409);
+
+  const second = { ...next('second'), home: homes[1] };
+  expect((await call(runtime, await completion(second, 'established'))).status).toBe(200);
+  const third = await call(runtime, next('third'));
+  expect(third.status).toBe(409);
+  expect(await third.json()).toMatchObject({
+    code: 'wallet_conflict',
+    assignment: { state: 'established' },
+  });
+
+  // A wallet with another kind of ID keeps its cancelled reservation.
+  const named = reservation('named-wallet', homes[0]);
+  expect((await call(runtime, named)).status).toBe(200);
+  expect((await call(runtime, await completion(named, 'cancelled'))).status).toBe(200);
+  const again = await call(runtime, {
+    ...reservation('named-wallet-2', homes[0]),
+    wallet: named.wallet,
+  });
+  expect(again.status).toBe(409);
+}
+
 function reservation(walletId: string, home: WalletHome, projectId = 'project') {
   return {
     action: 'reserve',
@@ -342,6 +406,7 @@ test('wallet homes are independent within a tenant and durable across competing 
         assignment: { registrationAllocation: { walletAuthMethodId } },
       });
     }
+    await verifyAccountSetupRestart(runtime);
     for (const order of [
       [0, 1, 2],
       [2, 1, 0],
@@ -908,7 +973,7 @@ test('wallet homes are independent within a tenant and durable across competing 
     const rows = await persisted
       .prepare('SELECT * FROM wallet_homes ORDER BY project_id, wallet_id')
       .all();
-    expect(rows.results).toHaveLength(20);
+    expect(rows.results).toHaveLength(22);
     const admissionObservations = [];
     for (const home of homes) {
       const setup = {
