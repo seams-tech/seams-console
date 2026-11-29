@@ -127,6 +127,8 @@ import {
 } from './cron';
 import type { RouterApiCloudflareConsoleWorkerEnv } from './cloudflareConsole.types';
 import { createD1TenantRootCreationGrantServiceV1 } from '../../tenantRootCreation/d1';
+import { createCheckoutConsoleRoute } from '../../checkout/consoleRoute';
+import { checkoutOperatorClient, type CheckoutOperatorEnv } from '../../checkout/operatorClient';
 import { createD1TenantRootStepUpStoreV1 } from '../../tenantRootSecurity/stepUpStore';
 import { createD1ConsoleStepUpCredentialStoreV1 } from '../../tenantRootSecurity/stepUpCredentialStore';
 import { createConsoleStepUpRouteV1 } from '../../tenantRootSecurity/stepUpRoute';
@@ -188,7 +190,8 @@ interface CloudflareD1ConsoleStagingEnv
   extends
     CloudflareD1StagingSessionEnv,
     RouterApiCloudflareConsoleWorkerEnv,
-    RegionalWalletEnvironment {
+    RegionalWalletEnvironment,
+    CheckoutOperatorEnv {
   readonly CONSOLE_DB: D1DatabaseLike;
   readonly CLOUDFLARE_API_TOKEN?: string;
   readonly WALLET_RUNTIME: WalletRuntimeServiceBinding;
@@ -731,6 +734,13 @@ async function createConsoleHandler(
       environmentKeys,
     ),
   });
+  const checkoutRoute = createCheckoutConsoleRoute({
+    auth,
+    walletEnvironments,
+    stepUp: tenantRootStepUp,
+    audit: bundle.audit,
+    checkout: checkoutOperatorClient(env),
+  });
   const routerWithOps: FetchHandler = async (request, workerEnv, ctx) => {
     const trustResponse = await recoveryTrustResponse(
       { kind: 'wallet-runtime', binding: env.WALLET_RUNTIME },
@@ -754,6 +764,8 @@ async function createConsoleHandler(
     if (consoleStepUpResponse) return consoleStepUpResponse;
     const tenantRootSecurityReadResponse = await tenantRootSecurityReadRoute(request);
     if (tenantRootSecurityReadResponse) return tenantRootSecurityReadResponse;
+    const checkoutResponse = await checkoutRoute(request);
+    if (checkoutResponse) return checkoutResponse;
     if (tenantDeployment.kind === 'configured') {
       const tenantDeploymentResponse = await tenantDeployment.route(request);
       if (tenantDeploymentResponse) return tenantDeploymentResponse;
