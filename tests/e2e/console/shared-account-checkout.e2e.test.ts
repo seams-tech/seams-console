@@ -230,7 +230,7 @@ const ROUTES = {
   configure: ['PUT', '/console/checkout', { routing: {}, eventUrl: null }],
   connect: ['PUT', '/console/checkout/rails/stripe', { restrictedKey: PROVIDER_KEY }],
   refund: ['POST', '/console/checkout/orders/ord-1/refunds', { reference: 'r1', amount: 100 }],
-  review: ['POST', '/console/checkout/orders/ord-1/review', { paymentIds: ['pay-1'] }],
+  review: ['POST', '/console/checkout/orders/ord-1/review', { reviewVersion: 1 }],
 } as const;
 
 test('the Console decides who reaches the checkout service, and for which environment', async () => {
