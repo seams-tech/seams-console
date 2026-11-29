@@ -88,7 +88,8 @@ function createCheckoutOperatorClient(config: CheckoutOperatorConfig): CheckoutO
             ...(body === undefined ? {} : { 'content-type': 'application/json' }),
           },
           body: body === undefined ? undefined : JSON.stringify(body),
-          redirect: 'error',
+          // A redirect would carry the credential to another place. The runtime has no `error`.
+          redirect: 'manual',
           signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
         });
         answer = await response.json();
@@ -97,7 +98,7 @@ function createCheckoutOperatorClient(config: CheckoutOperatorConfig): CheckoutO
         return { kind: 'no_answer' };
       }
       if (response.ok) return { kind: 'done', value: answer };
-      if (response.status >= 500) return { kind: 'no_answer' };
+      if (response.status < 400 || response.status >= 500) return { kind: 'no_answer' };
       return { kind: 'refused', status: response.status, ...readError(answer) };
     },
   };

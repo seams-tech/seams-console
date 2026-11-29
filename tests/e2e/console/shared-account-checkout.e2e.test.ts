@@ -4,7 +4,8 @@ import { readFile, readdir } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type Server } from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Miniflare } from 'miniflare';
+import { build } from 'esbuild';
+import { Miniflare, Response as MiniflareResponse } from 'miniflare';
 import { unstable_splitSqlQuery } from 'wrangler';
 import { isD1DatabaseLike } from '@seams/host/cloud-host';
 import { createD1ConsoleAuditService } from '../../../packages/console-server-ts/src/audit/d1';
@@ -356,6 +357,80 @@ test('the Console decides who reaches the checkout service, and for which enviro
     );
   } finally {
     await service.close();
+    await runtime.dispose();
+  }
+});
+
+test('the client works in the Workers runtime, and follows no redirect', async () => {
+  const bundle = await build({
+    stdin: {
+      contents: `
+        import { checkoutOperatorClient } from './packages/wallet-console-server-ts/src/checkout/operatorClient';
+        export default {
+          async fetch(request, env) {
+            const client = checkoutOperatorClient(env);
+            const answer = await client.call({ method: 'PUT', projectId: 'a:b', segments: ['rails', 'stripe'], body: { key: 1 } });
+            return Response.json(answer);
+          },
+        };`,
+      resolveDir: repository,
+    },
+    bundle: true,
+    write: false,
+    format: 'esm',
+    plugins: [
+      {
+        // The client needs one helper of this package, whose other code needs a larger build.
+        name: 'one-helper-of-the-host',
+        setup(bundler) {
+          const path = 'host-helper';
+          bundler.onResolve({ filter: /^@seams\/host\/cloud-host$/ }, () => ({
+            path,
+            namespace: path,
+          }));
+          bundler.onLoad({ filter: /.*/, namespace: path }, () => ({
+            contents: `export const isPlainObject = (value) =>
+              typeof value === 'object' && value !== null && !Array.isArray(value);`,
+          }));
+        },
+      },
+    ],
+  });
+  const seen: string[] = [];
+  const json = (body: unknown): MiniflareResponse =>
+    new MiniflareResponse(JSON.stringify(body), {
+      headers: { 'content-type': 'application/json' },
+    });
+  let answer = (): MiniflareResponse => json({ rail: 'stripe' });
+  const runtime = new Miniflare({
+    modules: true,
+    script: bundle.outputFiles[0]!.text,
+    compatibilityDate: '2026-04-17',
+    compatibilityFlags: ['nodejs_compat'],
+    bindings: {
+      CHECKOUT_SERVICE_ORIGIN: 'https://checkout.acceptance.invalid',
+      CHECKOUT_OPERATOR_TOKEN: OPERATOR_TOKEN,
+    },
+    outboundService(request) {
+      seen.push(`${request.method} ${request.url} ${request.headers.get('authorization')}`);
+      return answer();
+    },
+  });
+  const call = async (): Promise<unknown> =>
+    (await runtime.dispatchFetch('https://console.acceptance.invalid/')).json();
+  try {
+    expect(await call()).toEqual({ kind: 'done', value: { rail: 'stripe' } });
+    expect(seen).toEqual([
+      `PUT https://checkout.acceptance.invalid/checkout/projects/a%3Ab/rails/stripe Bearer ${OPERATOR_TOKEN}`,
+    ]);
+    answer = () =>
+      new MiniflareResponse(null, {
+        status: 302,
+        headers: { location: 'https://elsewhere.invalid/' },
+      });
+    expect(await call()).toEqual({ kind: 'no_answer' });
+    expect(seen).toHaveLength(2);
+  } finally {
     await runtime.dispose();
   }
 });
