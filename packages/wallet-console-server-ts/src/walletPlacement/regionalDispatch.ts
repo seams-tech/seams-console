@@ -293,7 +293,9 @@ export async function dispatchKnownWalletHome(
     return transport.forward(session.assignment.home, request);
   }
   if (!assignment || assignment.state === 'cancelled') {
-    return Response.json({ ok: false, code: 'wallet_home_unavailable' }, { status: 404 });
+    // A ceremony that the directory cancelled or replaced can never complete. The wallet forgets it.
+    const code = locator.kind === 'ceremony' ? 'registration_cancelled' : 'wallet_home_unavailable';
+    return Response.json({ ok: false, code }, { status: 404 });
   }
   if (!sessionMatchesWallet(session, assignment.wallet)) {
     return Response.json({ ok: false, code: 'wallet_session_scope_mismatch' }, { status: 403 });

@@ -240,7 +240,7 @@ async function verifyAccountSetupRestart(runtime: Miniflare): Promise<void> {
     assignment: {
       state: 'reserved',
       home: homes[1],
-      ownershipGeneration: 1,
+      ownershipGeneration: 2,
       registrationId: `register-${walletId}-second`,
       registrationAllocation: { ceremonyId: `wrc_${walletId}-second` },
     },
@@ -251,6 +251,21 @@ async function verifyAccountSetupRestart(runtime: Miniflare): Promise<void> {
   const late = await call(runtime, first);
   expect(late.status).toBe(409);
   expect(await late.json()).toMatchObject({ code: 'registration_cancelled' });
+  // Its operation stays used. Another request with it reserves nothing, also for another wallet.
+  const changed = await call(runtime, { ...first, requestDigest: 'c'.repeat(64) });
+  expect(changed.status).toBe(409);
+  expect(await changed.json()).toMatchObject({ code: 'request_conflict' });
+  const otherWallet = 'acct_otherABCDEFGHIJKLMNOPQ';
+  const reused = await call(runtime, {
+    ...reservation(otherWallet, homes[0]),
+    registrationId: first.registrationId,
+    requestDigest: 'c'.repeat(64),
+  });
+  expect(reused.status).toBe(409);
+  expect(await reused.json()).toMatchObject({ code: 'request_conflict' });
+  expect((await call(runtime, { action: 'find', wallet: walletKey(otherWallet) })).status).toBe(
+    404,
+  );
   // The cancelled ceremony names no home, and cannot complete the wallet.
   const old = await serviceCall(runtime, 'registration-home', {
     ceremonyId: first.registrationAllocation.ceremonyId,
@@ -260,12 +275,23 @@ async function verifyAccountSetupRestart(runtime: Miniflare): Promise<void> {
 
   const second = { ...next('second'), home: homes[1] };
   expect((await call(runtime, await completion(second, 'established'))).status).toBe(200);
+  // The wallet that a restart made is settled at the generation of that restart.
+  const placement = await serviceCall(runtime, 'placement-status', { wallet: first.wallet });
+  expect(await placement.json()).toMatchObject({ state: 'settled', generation: 2 });
   const third = await call(runtime, next('third'));
   expect(third.status).toBe(409);
   expect(await third.json()).toMatchObject({
     code: 'wallet_conflict',
     assignment: { state: 'established' },
   });
+
+  // Only a restart changes the generation of a ceremony that did not move.
+  await expect(
+    database
+      .prepare('UPDATE wallet_homes SET ownership_generation = 3 WHERE wallet_id = ?')
+      .bind(walletId)
+      .run(),
+  ).rejects.toThrow('wallet placement transition requires its relocation');
 
   // A wallet with another kind of ID keeps its cancelled reservation.
   const named = reservation('named-wallet', homes[0]);

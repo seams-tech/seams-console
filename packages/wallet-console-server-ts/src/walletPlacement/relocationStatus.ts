@@ -44,6 +44,10 @@ export async function readWalletPlacementStatus(
     `SELECT home.state AS home_state, home.placement_state AS home_placement_state,
       home.region AS home_region, home.account_id AS home_account_id,
       home.database_id AS home_database_id, home.ownership_generation AS home_generation,
+      (SELECT COUNT(*) FROM wallet_home_replaced_registrations replaced
+        WHERE replaced.namespace = ?1 AND replaced.organization_id = ?2
+          AND replaced.project_id = ?3 AND replaced.environment_id = ?4
+          AND replaced.wallet_id = ?5) AS home_restarts,
       move.*
     FROM wallet_homes home LEFT JOIN wallet_relocations move
       ON move.namespace = home.namespace AND move.organization_id = home.organization_id
@@ -74,7 +78,8 @@ export async function readWalletPlacementStatus(
   });
   const generation = parseWalletOwnershipGeneration(row.home_generation);
   if (row.move_id === null) {
-    if (row.home_placement_state !== 'active' || generation !== 1) {
+    // Each restart of an account's setup, before its wallet, took the next generation.
+    if (row.home_placement_state !== 'active' || generation !== 1 + Number(row.home_restarts)) {
       throw new WalletPlacementError('invalid_record', 'Wallet placement lacks its relocation');
     }
     return { state: 'settled', home, generation, nextMoveAtMs: 0 };

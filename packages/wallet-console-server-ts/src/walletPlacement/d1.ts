@@ -1,10 +1,5 @@
 import { createWalletProductionActivityStatement } from '../billing/usage';
-import {
-  d1ChangedRows,
-  queryD1One,
-  type D1DatabaseLike,
-  type D1ResultLike,
-} from '@seams/host/cloud-host';
+import { queryD1One, type D1DatabaseLike, type D1ResultLike } from '@seams/host/cloud-host';
 import {
   isAccountWalletId,
   RegistrationSetupAllocation,
@@ -203,6 +198,10 @@ export class D1WalletHomeDirectory {
        WHERE NOT EXISTS (SELECT 1 FROM wallet_homes
          WHERE namespace = ?1 AND organization_id = ?2 AND project_id = ?3 AND environment_id = ?4
            AND (wallet_id = ?5 OR registration_id = ?6))
+         AND NOT EXISTS (SELECT 1 FROM wallet_home_replaced_registrations replaced
+           WHERE replaced.namespace = ?1 AND replaced.organization_id = ?2
+             AND replaced.project_id = ?3 AND replaced.environment_id = ?4
+             AND replaced.registration_id = ?6)
          AND NOT EXISTS (SELECT 1 FROM wallet_homes WHERE namespace = ?1 AND ceremony_id = ?13)
          AND NOT EXISTS (SELECT 1 FROM tenant_deployment_cutovers
            WHERE deployment_lane = ?18 AND state_kind IN ('awaiting_browser_credential', 'ready'))
@@ -233,20 +232,23 @@ export class D1WalletHomeDirectory {
     const row =
       inserted ??
       restarted ??
+      // The home that holds the operation now, or the one whose restart replaced it, comes first.
       (await queryD1One(
         this.database,
-        `SELECT wallet_homes.*,
+        `SELECT home.*,
               EXISTS (SELECT 1 FROM tenant_deployment_cutovers
                 WHERE deployment_lane = ?7
                   AND state_kind IN ('awaiting_browser_credential', 'ready')) AS setup_paused,
-              EXISTS (SELECT 1 FROM wallet_home_replaced_registrations replaced
-                WHERE replaced.namespace = ?1 AND replaced.organization_id = ?2
-                  AND replaced.project_id = ?3 AND replaced.environment_id = ?4
-                  AND replaced.registration_id = ?6) AS replaced
-       FROM wallet_homes WHERE namespace = ?1 AND organization_id = ?2
-       AND project_id = ?3 AND environment_id = ?4
-       AND (wallet_id = ?5 OR registration_id = ?6)
-       ORDER BY CASE WHEN registration_id = ?6 THEN 0 ELSE 1 END LIMIT 1`,
+              replaced.request_digest AS replaced_request_digest
+       FROM wallet_homes home LEFT JOIN wallet_home_replaced_registrations replaced
+         ON replaced.namespace = ?1 AND replaced.organization_id = ?2
+           AND replaced.project_id = ?3 AND replaced.environment_id = ?4
+           AND replaced.registration_id = ?6
+       WHERE home.namespace = ?1 AND home.organization_id = ?2
+       AND home.project_id = ?3 AND home.environment_id = ?4
+       AND (home.wallet_id = ?5 OR home.registration_id = ?6 OR home.wallet_id = replaced.wallet_id)
+       ORDER BY CASE WHEN home.registration_id = ?6 THEN 0
+         WHEN home.wallet_id = replaced.wallet_id THEN 1 ELSE 2 END LIMIT 1`,
         [...scopeBindings(wallet), wallet.walletId, registrationId, deploymentLane],
       ));
     if (row?.setup_paused === 1) {
@@ -273,17 +275,23 @@ export class D1WalletHomeDirectory {
       throw new WalletPlacementError('invalid_record', 'Wallet home reservation disappeared');
     }
     const assignment = walletHomeAssignmentFromRow(row);
-    if (row.replaced === 1) {
-      return { ok: false, code: 'registration_cancelled', assignment };
+    // One operation names one request, whatever wallet it names, also after a restart replaced it.
+    const replacedDigest = row.replaced_request_digest;
+    if (typeof replacedDigest === 'string') {
+      const code = replacedDigest === digest ? 'registration_cancelled' : 'request_conflict';
+      return { ok: false, code, assignment };
+    }
+    if (
+      assignment.registrationId === registrationId &&
+      (assignment.requestDigest !== digest || assignment.allocation !== input.allocation)
+    ) {
+      return { ok: false, code: 'request_conflict', assignment };
     }
     if (input.allocation === 'provided' && !assignment.wallet.matches(wallet)) {
       return { ok: false, code: 'registration_conflict', assignment };
     }
     if (assignment.registrationId !== registrationId) {
       return { ok: false, code: 'wallet_conflict', assignment };
-    }
-    if (assignment.requestDigest !== digest || assignment.allocation !== input.allocation) {
-      return { ok: false, code: 'request_conflict', assignment };
     }
     if (assignment.state === 'cancelled') {
       return { ok: false, code: 'registration_cancelled', assignment };
@@ -298,7 +306,7 @@ export class D1WalletHomeDirectory {
 
   /**
    * The next setup of an account, when the wallet's home cancelled the one before. It takes the same
-   * home, whose fences hold the cancelled ceremony.
+   * home, whose fences hold the cancelled ceremony, at the next ownership generation.
    */
   private async restart(
     input: WalletHomeReservationInput,
@@ -316,7 +324,8 @@ export class D1WalletHomeDirectory {
         `UPDATE wallet_homes SET registration_id = ?6, request_digest = ?7, ceremony_id = ?8,
            preparation_id = ?9, wallet_authority_id = ?10, device_id = ?11,
            wallet_auth_method_id = ?12, reserved_at_ms = MAX(?13, completed_at_ms),
-           state = 'reserved', completed_at_ms = NULL
+           state = 'reserved', completed_at_ms = NULL,
+           ownership_generation = ownership_generation + 1
          WHERE namespace = ?1 AND organization_id = ?2 AND project_id = ?3 AND environment_id = ?4
            AND wallet_id = ?5 AND allocation = 'provided' AND state = 'cancelled'
            AND placement_state = 'active' AND registration_id != ?6
