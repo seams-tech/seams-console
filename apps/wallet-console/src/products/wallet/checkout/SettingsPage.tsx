@@ -12,6 +12,7 @@ import {
   CheckoutRequestError,
   readCheckoutSettings,
   saveCheckoutConfig,
+  useCheckoutScope,
   type CheckoutConfig,
   type CheckoutSettings,
 } from './consoleCheckoutApi';
@@ -32,6 +33,9 @@ type Draft = {
 
 type DraftErrors = { readonly eventUrl?: string; readonly voucherDays?: string };
 
+/** A draft and the settings that it came from. A save checks that the checkout still has them. */
+type Form = { readonly base: CheckoutConfig | null; readonly draft: Draft };
+
 type SaveState =
   | { readonly kind: 'idle' | 'saving' | 'saved' }
   | { readonly kind: 'failed'; readonly message: string };
@@ -43,6 +47,13 @@ function draftOf(config: CheckoutConfig | null): Draft {
     voucherDays: String(config?.voucherDays ?? DEFAULT_VOUCHER_DAYS),
   };
 }
+
+function formOf(config: CheckoutConfig | null): Form {
+  return { base: config, draft: draftOf(config) };
+}
+
+const same = (one: unknown, other: unknown): boolean =>
+  JSON.stringify(one) === JSON.stringify(other);
 
 function isHttpsUrl(text: string): boolean {
   try {
@@ -116,14 +127,26 @@ function ConfigForm(props: {
 }): React.JSX.Element {
   const { settings, canManage, onSecret, onSaved } = props;
   const { config } = settings;
-  const [draft, setDraft] = React.useState<Draft>(() => draftOf(config));
+  const scope = useCheckoutScope();
+  const [form, setForm] = React.useState<Form>(() => formOf(config));
+  const { draft } = form;
   const [errors, setErrors] = React.useState<DraftErrors>({});
   const [save, setSave] = React.useState<SaveState>({ kind: 'idle' });
   const disabled = !canManage || save.kind === 'saving';
   const methods = sortMethods(settings.rails.flatMap((rail) => rail.methods));
 
+  // A newer read replaces a draft that the member did not change. A changed draft keeps the
+  // settings that it came from, so its save finds the change of another member.
+  React.useEffect(() => {
+    setForm((current) =>
+      same(current.base, config) || !same(current.draft, draftOf(current.base))
+        ? current
+        : formOf(config),
+    );
+  }, [config]);
+
   function edit(change: Partial<Draft>): void {
-    setDraft((current) => ({ ...current, ...change }));
+    setForm((current) => ({ ...current, draft: { ...current.draft, ...change } }));
     setErrors({});
     setSave({ kind: 'idle' });
   }
@@ -140,28 +163,25 @@ function ConfigForm(props: {
     if (Object.keys(found).length > 0) return;
     setSave({ kind: 'saving' });
     try {
-      // The save replaces all settings, so it must not undo the change of another member.
-      const current = await readCheckoutSettings();
-      if (JSON.stringify(current.config) !== JSON.stringify(config)) {
-        setSave({ kind: 'failed', message: t('checkoutSettingsChanged') });
-        return;
-      }
-      const secret = await saveCheckoutConfig({
+      const saved = await saveCheckoutConfig(scope, form.base, {
         // The fields that this form does not show stay as they are.
-        ...config,
+        ...form.base,
         routing: draft.routing,
         eventUrl: draft.eventUrl.trim() || null,
         voucherDays: Number(draft.voucherDays),
       });
-      if (secret) onSecret(secret);
+      setForm(formOf(saved.config));
+      if (saved.eventSecret) onSecret(saved.eventSecret);
       setSave({ kind: 'saved' });
       await onSaved();
     } catch (failure: unknown) {
       const unknown = failure instanceof CheckoutRequestError && failure.outcomeUnknown;
-      const message = unknown
-        ? t('checkoutChangeUnknown')
-        : errorText(failure, t('checkoutLoadFailed'));
-      setSave({ kind: 'failed', message });
+      // The first save makes the event secret, and no route gives it again.
+      const lost = form.base === null ? t('checkoutFirstSaveUnknown') : t('checkoutChangeUnknown');
+      setSave({
+        kind: 'failed',
+        message: unknown ? lost : errorText(failure, t('checkoutLoadFailed')),
+      });
     }
   }
 
@@ -240,18 +260,19 @@ type LoadState =
 export function CheckoutSettingsPage(): React.JSX.Element {
   const session = useDashboardConsoleSession();
   const canManage = canDashboardManageProjects(session.claims);
+  const scope = useCheckoutScope();
   const [load, setLoad] = React.useState<LoadState>({ kind: 'loading' });
   const [secret, setSecret] = React.useState<string | null>(null);
 
   const refresh = React.useCallback(async (): Promise<void> => {
     try {
-      setLoad({ kind: 'ready', settings: await readCheckoutSettings() });
+      setLoad({ kind: 'ready', settings: await readCheckoutSettings(scope) });
     } catch (error: unknown) {
       const message = errorText(error, t('checkoutLoadFailed'));
       // Settings that are on the screen stay there when a later read fails.
       setLoad((current) => (current.kind === 'ready' ? current : { kind: 'failed', message }));
     }
-  }, []);
+  }, [scope]);
 
   React.useEffect(() => {
     void refresh();

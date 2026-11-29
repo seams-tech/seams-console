@@ -23,6 +23,10 @@ export const checkoutMessages = {
     en: 'There was no answer, so the change can be made or not made. Load the page again and look.',
     ja: '応答がないため、変更が反映されたかどうか分かりません。ページを再読み込みして確認してください。',
   },
+  checkoutFirstSaveUnknown: {
+    en: 'There was no answer, so the settings can be saved or not. Load the page again. If they are saved, make a new event secret.',
+    ja: '応答がないため、設定が保存されたかどうか分かりません。ページを再読み込みしてください。保存されている場合は、新しいイベントシークレットを作成してください。',
+  },
   checkoutCancel: { en: 'Cancel', ja: 'キャンセル' },
   checkoutClose: { en: 'Close', ja: '閉じる' },
   checkoutWorking: { en: 'Working...', ja: '処理しています…' },
@@ -290,6 +294,10 @@ export const checkoutMessages = {
   },
   checkoutSecretCopy: { en: 'Copy the event secret', ja: 'イベントシークレットをコピー' },
   checkoutSecretSaved: { en: 'I saved it', ja: '保存しました' },
+  checkoutSecretUnknown: {
+    en: 'There was no answer, so the secret can be new or not. Make a new secret.',
+    ja: '応答がないため、シークレットが新しくなったかどうか分かりません。新しいシークレットを作成してください。',
+  },
 
   // Settings: domain of the device wallets
   checkoutDomainTitle: {

@@ -1,4 +1,6 @@
+import React from 'react';
 import { t } from '@core/i18n';
+import { useDashboardSelectedContext } from '@core/dashboard/selectedContext';
 import {
   ConsoleDecodeError,
   decodeConsoleEnum,
@@ -6,13 +8,29 @@ import {
 } from '@core/dashboard/consoleDecode';
 import { consoleErrorMessage, parseConsoleJson } from '@core/dashboard/consoleHttp';
 import { sendWithConsoleStepUp } from '../consoleStepUp';
-import { fetchWalletConsole, isResponseObject } from '../consoleWalletHttp';
+import {
+  fetchWalletConsole,
+  isResponseObject,
+  type WalletRequestScope,
+} from '../consoleWalletHttp';
 
 /* The Console's client of the checkout. The types are those of the operator routes of
    `@seams/checkout`, for the fields that the screens show. */
 
 const CHECKOUT_PATH = '/console/checkout';
 export const ORDERS_PAGE_SIZE = 50;
+
+/** The project and environment of a checkout page. Each request of the page names them. */
+type CheckoutScope = WalletRequestScope;
+
+/** The scope of the page. Another tab can select another environment; this page keeps its own. */
+export function useCheckoutScope(): CheckoutScope {
+  const { project, environment } = useDashboardSelectedContext();
+  return React.useMemo(
+    () => ({ projectId: project, environmentId: environment }),
+    [project, environment],
+  );
+}
 
 /** An amount in the minor unit of its currency: yen for JPY, cents for USD. */
 export type CheckoutMoney = { readonly amount: number; readonly currency: string };
@@ -264,24 +282,36 @@ function readAnswer(response: Response, body: unknown): unknown {
   );
 }
 
-async function read(path: string): Promise<unknown> {
+async function read(scope: CheckoutScope, path: string): Promise<unknown> {
   const response = await fetchWalletConsole({
     method: 'GET',
     path: `${CHECKOUT_PATH}${path}`,
     operation: 'Checkout request',
+    scope,
   });
   return readAnswer(response, await parseConsoleJson(response));
 }
 
-/** A change. The server asks for fresh step-up when the change needs it. */
-async function change(method: 'POST' | 'PUT', path: string, body: unknown): Promise<unknown> {
+/**
+ * A change. The server asks for fresh step-up when the change needs it. `check` runs before each
+ * send, so also after the passkey, and stops the change with an error.
+ */
+async function change(
+  scope: CheckoutScope,
+  method: 'POST' | 'PUT',
+  path: string,
+  body: unknown,
+  check?: () => Promise<void>,
+): Promise<unknown> {
   const answer = await sendWithConsoleStepUp(async () => {
+    await check?.();
     try {
       return await fetchWalletConsole({
         method,
         path: `${CHECKOUT_PATH}${path}`,
         body,
         operation: 'Checkout change',
+        scope,
       });
     } catch {
       throw new CheckoutRequestError('checkout_unavailable', true, t('checkoutUnavailable'));
@@ -290,24 +320,31 @@ async function change(method: 'POST' | 'PUT', path: string, body: unknown): Prom
   return readAnswer(answer.response, answer.body);
 }
 
-async function changeOrder(path: string, body: unknown): Promise<CheckoutOrder> {
-  return decodeOrder(await change('POST', path, body));
+async function changeOrder(
+  scope: CheckoutScope,
+  path: string,
+  body: unknown,
+): Promise<CheckoutOrder> {
+  return decodeOrder(await change(scope, 'POST', path, body));
 }
 
-export async function readCheckoutSettings(): Promise<CheckoutSettings> {
-  return decodeSettings(await read(''));
+export async function readCheckoutSettings(scope: CheckoutScope): Promise<CheckoutSettings> {
+  return decodeSettings(await read(scope, ''));
 }
 
-export async function listCheckoutOrders(filter: {
-  readonly needsReview: boolean;
-  /** The last order of the page before. */
-  readonly before?: string;
-}): Promise<readonly CheckoutOrder[]> {
+export async function listCheckoutOrders(
+  scope: CheckoutScope,
+  filter: {
+    readonly needsReview: boolean;
+    /** The last order of the page before. */
+    readonly before?: string;
+  },
+): Promise<readonly CheckoutOrder[]> {
   const query = new URLSearchParams();
   if (filter.needsReview) query.set('needsReview', '1');
   if (filter.before) query.set('before', filter.before);
   const search = query.size > 0 ? `?${query}` : '';
-  const answer = decodeRow(await read(`/orders${search}`), 'order list');
+  const answer = decodeRow(await read(scope, `/orders${search}`), 'order list');
   return decodeRows(answer.orders, 'orders', decodeOrder);
 }
 
@@ -315,8 +352,11 @@ function orderPath(orderId: string): string {
   return `/orders/${encodeURIComponent(orderId)}`;
 }
 
-export async function readCheckoutOrder(orderId: string): Promise<CheckoutOrderDetail> {
-  const answer = decodeRow(await read(orderPath(orderId)), 'order');
+export async function readCheckoutOrder(
+  scope: CheckoutScope,
+  orderId: string,
+): Promise<CheckoutOrderDetail> {
+  const answer = decodeRow(await read(scope, orderPath(orderId)), 'order');
   return {
     order: decodeOrder(answer.order),
     unexpectedPayments: decodeRows(
@@ -333,45 +373,82 @@ export async function readCheckoutOrder(orderId: string): Promise<CheckoutOrderD
 
 /** A repeat with the same reference and amount is the same refund. */
 export function refundCheckoutOrder(
+  scope: CheckoutScope,
   orderId: string,
   refund: { readonly reference: string; readonly amount: number },
 ): Promise<CheckoutOrder> {
-  return changeOrder(`${orderPath(orderId)}/refunds`, refund);
+  return changeOrder(scope, `${orderPath(orderId)}/refunds`, refund);
 }
 
 export function decideCheckoutRefund(
+  scope: CheckoutScope,
   orderId: string,
   result: { readonly reference: string; readonly state: 'succeeded' | 'failed' },
 ): Promise<CheckoutOrder> {
-  return changeOrder(`${orderPath(orderId)}/refund-result`, result);
+  return changeOrder(scope, `${orderPath(orderId)}/refund-result`, result);
 }
 
 /** Ends the review that the member read. A newer cause keeps the order in review. */
-export function endCheckoutReview(orderId: string, reviewVersion: number): Promise<CheckoutOrder> {
-  return changeOrder(`${orderPath(orderId)}/review`, { reviewVersion });
+export function endCheckoutReview(
+  scope: CheckoutScope,
+  orderId: string,
+  reviewVersion: number,
+): Promise<CheckoutOrder> {
+  return changeOrder(scope, `${orderPath(orderId)}/review`, { reviewVersion });
 }
 
-/** Returns the event secret when this save made the checkout. It is not given again. */
-export async function saveCheckoutConfig(config: CheckoutConfig): Promise<string | null> {
-  const { eventSecret } = decodeRow(await change('PUT', '', config), 'checkout');
-  return eventSecret === null ? null : decodeText(eventSecret, 'event secret');
+/**
+ * Saves the settings that the member made from `base`, the settings that the page read. A save
+ * replaces all settings, so it is not sent when the checkout has other settings than `base`: it
+ * would undo the change of another member. Returns the saved settings, and the event secret when
+ * this save made the checkout. The secret is not given again.
+ */
+export async function saveCheckoutConfig(
+  scope: CheckoutScope,
+  base: CheckoutConfig | null,
+  config: CheckoutConfig,
+): Promise<{ readonly config: CheckoutConfig; readonly eventSecret: string | null }> {
+  async function unchanged(): Promise<void> {
+    let current: CheckoutConfig | null;
+    try {
+      current = (await readCheckoutSettings(scope)).config;
+    } catch (failure: unknown) {
+      // The change was not sent, so it was not made.
+      const code = failure instanceof CheckoutRequestError ? failure.code : '';
+      const message = failure instanceof Error && failure.message ? failure.message : '';
+      throw new CheckoutRequestError(code, false, message || t('checkoutLoadFailed'));
+    }
+    if (JSON.stringify(current) !== JSON.stringify(base)) {
+      throw new CheckoutRequestError('settings_changed', false, t('checkoutSettingsChanged'));
+    }
+  }
+  const answer = decodeRow(await change(scope, 'PUT', '', config, unchanged), 'checkout');
+  const { eventSecret } = answer;
+  return {
+    config: decodeConfig(answer.config),
+    eventSecret: eventSecret === null ? null : decodeText(eventSecret, 'event secret'),
+  };
 }
 
 export async function connectCheckoutRail(
+  scope: CheckoutScope,
   rail: string,
   keys: Readonly<Record<string, string>>,
 ): Promise<void> {
-  await change('PUT', `/rails/${encodeURIComponent(rail)}`, keys);
+  await change(scope, 'PUT', `/rails/${encodeURIComponent(rail)}`, keys);
 }
 
 /** Returns a new event secret. The one before it stops at once. */
-export async function replaceCheckoutEventSecret(): Promise<string> {
-  const { eventSecret } = decodeRow(await change('POST', '/event-secret', {}), 'event secret');
-  return decodeText(eventSecret, 'event secret');
+export async function replaceCheckoutEventSecret(scope: CheckoutScope): Promise<string> {
+  const answer = decodeRow(await change(scope, 'POST', '/event-secret', {}), 'event secret');
+  return decodeText(answer.eventSecret, 'event secret');
 }
 
 /** Returns the providers that now know the domain. */
-export async function registerCheckoutWalletDomain(domain: string): Promise<readonly string[]> {
-  const answer = decodeRow(await change('POST', '/wallet-domains', { domain }), 'domain');
+export async function registerCheckoutWalletDomain(
+  scope: CheckoutScope,
+  domain: string,
+): Promise<readonly string[]> {
+  const answer = decodeRow(await change(scope, 'POST', '/wallet-domains', { domain }), 'domain');
   return decodeRows(answer.rails, 'providers', (rail) => decodeText(rail, 'provider'));
 }

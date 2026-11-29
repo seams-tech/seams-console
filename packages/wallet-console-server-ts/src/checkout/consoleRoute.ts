@@ -94,9 +94,10 @@ function auditEntry(
   }
   const refund = namedRefund(body, value);
   if (action === 'refunds') {
+    // The same refund again reads its result. Its entries have the same reference.
     return {
       action: 'checkout.order.refund',
-      summary: `Refunded the order ${id}`,
+      summary: `Asked for a refund of the order ${id}`,
       metadata: { orderId: id, ...refund },
     };
   }

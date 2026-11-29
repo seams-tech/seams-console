@@ -68,7 +68,16 @@ async function startService() {
   const toDecide = new Set<string>();
   const accounts = new Map<string, Record<string, string>>();
   const changes: { readonly path: string; readonly body: any }[] = [];
-  const state = { config: null as any, secrets: 0, loseAnswers: 0, paths: new Set<string>() };
+  const state = {
+    config: null as any,
+    secrets: 0,
+    loseAnswers: 0,
+    /** The next read of the settings gets no answer. */
+    loseSettingsRead: false,
+    paths: new Set<string>(),
+    /** The next read of one order waits for this. It answers with the order of the request's time. */
+    heldRead: null as Promise<void> | null,
+  };
 
   function settle(order: Order): void {
     const done = order.refunds.filter((refund) => refund.state === 'succeeded');
@@ -171,18 +180,29 @@ async function startService() {
   }
 
   const server = await serveLocal(async (request, response) => {
-    const text = await readText(request);
+    const sent = await readText(request);
     const allowed = request.headers.authorization === `Bearer ${TOKEN}`;
     const { status, body } = allowed
-      ? answer(request.method!, new URL(request.url!, 'http://x'), text ? JSON.parse(text) : null)
+      ? answer(request.method!, new URL(request.url!, 'http://x'), sent ? JSON.parse(sent) : null)
       : refuse(401, 'unauthorized', 'The credential is not valid');
-    if (request.method !== 'GET' && state.loseAnswers > 0) {
-      state.loseAnswers -= 1;
+    const settingsRead = request.method === 'GET' && request.url!.split('/').length === 4;
+    const lost = settingsRead
+      ? state.loseSettingsRead
+      : request.method !== 'GET' && state.loseAnswers > 0;
+    if (lost) {
+      if (settingsRead) state.loseSettingsRead = false;
+      else state.loseAnswers -= 1;
       request.socket.destroy();
       return;
     }
+    const text = JSON.stringify(body);
+    const held = state.heldRead;
+    if (held && request.method === 'GET' && /\/orders\/[^/]+$/.test(request.url!)) {
+      state.heldRead = null;
+      await held;
+    }
     response.writeHead(status, { 'content-type': 'application/json' });
-    response.end(JSON.stringify(body));
+    response.end(text);
   });
 
   /** Money that no order waited for arrived, as a late webhook reports it. */
@@ -257,52 +277,89 @@ test('an owner makes the checkout of an environment and connects an account', as
   expect(service.changes).toEqual([]);
   await page.getByLabel('Event URL of your server').fill(' https://shop.example.com/events ');
   await page.getByLabel('Days that a voucher stays payable').fill('7');
+  // Another member makes the checkout while the owner uses the passkey, so the save stops.
+  const someone = { routing: {}, eventUrl: null };
+  const passkey = '**/console/step-up/webauthn/*/verify';
+  await page.route(passkey, async (request) => {
+    service.state.config ??= someone;
+    await request.continue();
+  });
+  await button(page, 'Save with passkey').click();
+  await visible(page.getByText('Another member changed these settings.'));
+  expect(service.state.config).toBe(someone);
+  await page.unroute(passkey);
+  service.state.config = null;
   await button(page, 'Save with passkey').click();
   const dialog = page.getByRole('dialog');
   await visible(dialog.getByText('ces_1'));
   await page.keyboard.press('Escape');
   await visible(dialog.getByText('ces_1'));
+  // The page tells the browser to ask before a reload or a closed tab loses the secret.
+  const asksBeforeLeaving = () =>
+    page.evaluate(() => !window.dispatchEvent(new Event('beforeunload', { cancelable: true })));
+  expect(await asksBeforeLeaving()).toBe(true);
   await button(dialog, 'I saved it').click();
+  expect(await asksBeforeLeaving()).toBe(false);
   const config = { routing: { card: 'stripe' }, eventUrl: 'https://shop.example.com/events' };
   expect(service.changes).toEqual([{ path: '', body: { ...config, voucherDays: 7 } }]);
 
+  // The owner changes a method, and another member saves meanwhile. A new read of the page keeps
+  // the owner's change, and the save never undoes the other member's change.
+  const route = page.getByLabel('Provider of PayPay payments');
+  await route.selectOption('KOMOJU');
+  const other = {
+    ...service.state.config,
+    eventUrl: 'https://shop.example.com/other-events',
+    identity: { issuer: 'https://login' },
+  };
+  service.state.config = other;
+
   await button(page, 'Connect Stripe').click();
   await visible(dialog.getByText('https://checkout.example.com/checkout/webhooks/stripe/'));
-  await dialog.getByLabel('Publishable key').fill('pk_test_abcdefgh8sK2');
+  await dialog.getByLabel('Publishable key').fill(' pk_test_abcdefgh8sK2 ');
   await dialog.getByLabel('Restricted key').fill('sk_test_wrong');
-  await dialog.getByLabel('Webhook signing secret').fill('whsec_1');
+  await dialog.getByLabel('Webhook signing secret').fill(' whsec_1 ');
   await button(dialog, 'Connect with passkey').click();
   await visible(dialog.getByText('The checkout accepts only a restricted key'));
-  await dialog.getByLabel('Restricted key').fill('rk_test_right');
+  await dialog.getByLabel('Restricted key').fill(' rk_test_right ');
   await button(dialog, 'Connect with passkey').click();
   await visible(page.getByText('pk_test_…8sK2'));
-  await expect(page.getByText('Not shown to customers')).toHaveCount(0);
+  await expect(page.getByText('Not shown to customers: Stripe is not connected.')).toHaveCount(0);
   expect(service.accounts.get('stripe')).toEqual({
     publishableKey: 'pk_test_abcdefgh8sK2',
     restrictedKey: 'rk_test_right',
     webhookSecret: 'whsec_1',
   });
 
-  // A save replaces all settings. It never undoes a change that the page did not read, and it
-  // keeps the settings that the form does not show.
-  const other = { ...service.state.config, identity: { issuer: 'https://login' } };
-  service.state.config = other;
-  const route = page.getByLabel('Provider of PayPay payments');
-  await route.selectOption('KOMOJU');
+  await expect(route).toHaveValue('komoju');
   await button(page, 'Save with passkey').click();
   await visible(page.getByText('Another member changed these settings.'));
   expect(service.state.config).toBe(other);
+
+  // The save reads the settings first. When that read gets no answer, nothing changed.
   await page.reload();
   await route.selectOption('KOMOJU');
+  service.state.loseSettingsRead = true;
+  await button(page, 'Save with passkey').click();
+  await visible(page.getByText('The checkout service gave no answer. Try again.'));
+  expect(service.state.config).toBe(other);
+  // A save keeps the settings that the form does not show.
   await button(page, 'Save with passkey').click();
   await visible(page.getByText('Saved.'));
   expect(service.state.config).toEqual({
     routing: { card: 'stripe', paypay: 'komoju' },
-    eventUrl: 'https://shop.example.com/events',
+    eventUrl: 'https://shop.example.com/other-events',
     voucherDays: 7,
     identity: { issuer: 'https://login' },
   });
 
+  // Another tab selects another environment. The requests of this page keep its environment.
+  await page.evaluate(() => {
+    const key = 'seams-dashboard-ui-state-v1';
+    const stored = JSON.parse(localStorage.getItem(key) ?? '{}');
+    const selectedContext = { ...stored.selectedContext, environment: 'env-of-another-tab' };
+    localStorage.setItem(key, JSON.stringify({ ...stored, selectedContext }));
+  });
   await button(page, 'Make a new secret').click();
   await button(dialog, 'Make it with passkey').click();
   await visible(dialog.getByText('ces_2'));
@@ -380,11 +437,24 @@ test('an editor refunds with a passkey, and a lost answer never refunds twice', 
   await send.click();
   await expect(page.getByRole('alert')).toContainText('Send the same refund again');
   await visible(page.getByText('return-1'));
+  // Another name would be a second refund, so the fields do not change until there is an answer.
   await expect(amount).toHaveValue('￥400');
+  await expect(amount).toBeDisabled();
+  await expect(name).toBeDisabled();
+  // An answer that the page cannot read says nothing about the refund, so the fields stay.
+  await page.route(
+    '**/console/checkout/orders/*/refunds',
+    (request) => request.fulfill({ json: { ok: true, checkout: {} } }),
+    { times: 1 },
+  );
+  await send.click();
   await expect(send).toBeEnabled();
+  await expect(amount).toBeDisabled();
+  await expect(name).toBeDisabled();
   await send.click();
   await visible(page.getByText('The refund is complete.'));
   await expect(amount).toHaveValue('');
+  await expect(amount).toBeEnabled();
   expect(order.refunds).toMatchObject([{ reference: 'return-1', amount: 400 }]);
   const sent = { path: `orders/${order.id}/refunds`, body: { reference: 'return-1', amount: 400 } };
   expect(service.changes).toEqual([sent, sent]);
@@ -450,4 +520,30 @@ test('a review ends only for the money that the member saw', async ({ browser })
   await visible(page.getByText('¥777 at KOMOJU'));
   await expect(end).toHaveCount(0);
   expect(order.needsReview).toBe(false);
+});
+
+test('an answer that comes late never brings back an order that changed', async ({ browser }) => {
+  const order = service.orders[4]!;
+  service.receive(order, 500);
+  const page = await open(browser, 'editor', `/dashboard/checkout/orders/${order.id}`);
+  const end = button(page, 'End review');
+  const send = button(page, 'Refund with passkey');
+  await end.waitFor({ timeout: 60_000 });
+
+  // The read after the refund answers last. It has the review that the member ends meanwhile.
+  let release = (): void => undefined;
+  service.state.heldRead = new Promise<void>((resolve) => (release = resolve));
+  await page.getByLabel('Amount, at most').fill('100');
+  await page.getByLabel('Your name for this refund').fill('late-1');
+  await send.click();
+  await expect.poll(() => service.state.heldRead === null, { timeout: 30_000 }).toBe(true);
+  await expect(button(page, 'Working...')).toBeDisabled();
+  await end.click();
+  await visible(page.getByText('Money that arrived beside the order'));
+  await expect(end).toHaveCount(0);
+  release();
+  await expect(send).toBeEnabled();
+  await visible(page.getByText('Refunded ¥100'));
+  await expect(end).toHaveCount(0);
+  expect(order.refunds).toMatchObject([{ reference: 'late-1', amount: 100 }]);
 });

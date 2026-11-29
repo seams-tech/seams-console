@@ -23,6 +23,7 @@ import {
   CheckoutRequestError,
   decideCheckoutRefund,
   refundCheckoutOrder,
+  useCheckoutScope,
   type CheckoutOrder,
   type CheckoutOrderDetail,
   type CheckoutRefund,
@@ -44,7 +45,8 @@ function announce(order: CheckoutOrder, reference: string): void {
 
 /**
  * A new refund. Its name makes a repeat the same refund, so after a request with no answer the
- * fields stay as they are, and the member sends the same refund again.
+ * fields stay as they are and cannot change: the member can only send the same refund again.
+ * Another name would be a second refund.
  */
 function RefundForm(props: {
   readonly order: CheckoutOrder;
@@ -53,12 +55,13 @@ function RefundForm(props: {
 }): React.JSX.Element {
   const { order, left, onChanged } = props;
   const { currency } = order;
+  const scope = useCheckoutScope();
   const [amount, setAmount] = React.useState('');
   const [reference, setReference] = React.useState('');
   const [error, setError] = React.useState('');
   const [sending, setSending] = React.useState(false);
-  // The refund whose request had no answer. Only this one can be sent with a name that is used.
-  const [unanswered, setUnanswered] = React.useState<string | null>(null);
+  // The request of the fields had no answer. Only then can a name that the order has be sent.
+  const [unanswered, setUnanswered] = React.useState(false);
 
   function edit(set: (value: string) => void): (value: string) => void {
     return (value) => {
@@ -72,25 +75,27 @@ function RefundForm(props: {
     const minor = parseMoney(amount, currency);
     const name = reference.trim();
     const used = order.refunds.some((refund) => refund.reference === name);
-    const repeats = unanswered === JSON.stringify([name, minor]);
-    if (!repeats && (minor === null || minor < 1 || minor > left)) {
+    if (!unanswered && (minor === null || minor < 1 || minor > left)) {
       const min = formatMoney({ amount: 1, currency });
       const max = formatMoney({ amount: left, currency });
       return setError(t('checkoutRefundAmountInvalid', { min, max }));
     }
     if (!name) return setError(t('checkoutRefundReferenceMissing'));
-    if (used && !repeats) return setError(t('checkoutRefundReferenceUsed'));
+    if (used && !unanswered) return setError(t('checkoutRefundReferenceUsed'));
     setSending(true);
     setError('');
     try {
-      announce(await refundCheckoutOrder(order.id, { reference: name, amount: minor! }), name);
+      const made = await refundCheckoutOrder(scope, order.id, { reference: name, amount: minor! });
+      announce(made, name);
       setAmount('');
       setReference('');
-      setUnanswered(null);
+      setUnanswered(false);
     } catch (failure: unknown) {
       setError(refundError(failure));
-      const unknown = failure instanceof CheckoutRequestError && failure.outcomeUnknown;
-      setUnanswered(unknown ? JSON.stringify([name, minor]) : null);
+      // Only an answer of the Console or the checkout opens the fields again. A cancelled passkey
+      // or an answer that the page cannot read says nothing about the refund.
+      const unknown = failure instanceof CheckoutRequestError ? failure.outcomeUnknown : null;
+      setUnanswered((was) => unknown ?? was);
     }
     await onChanged();
     setSending(false);
@@ -103,7 +108,7 @@ function RefundForm(props: {
         value={amount}
         placeholder={plainMoney({ amount: left, currency })}
         inputMode="decimal"
-        disabled={sending}
+        disabled={sending || unanswered}
         onChange={edit(setAmount)}
       />
       <CheckoutField
@@ -111,7 +116,7 @@ function RefundForm(props: {
         value={reference}
         placeholder="return-7"
         maxLength={200}
-        disabled={sending}
+        disabled={sending || unanswered}
         onChange={edit(setReference)}
       />
       {error ? (
@@ -144,6 +149,7 @@ function DecideModal(props: {
 }): React.JSX.Element {
   const { order, refund, onClose, onChanged } = props;
   const titleId = React.useId();
+  const scope = useCheckoutScope();
   const [state, setState] = React.useState<(typeof RESULTS)[number] | null>(null);
   const [error, setError] = React.useState('');
   const [sending, setSending] = React.useState(false);
@@ -158,7 +164,7 @@ function DecideModal(props: {
     setSending(true);
     setError('');
     try {
-      await decideCheckoutRefund(order.id, { reference: refund.reference, state });
+      await decideCheckoutRefund(scope, order.id, { reference: refund.reference, state });
       toast.success(t('checkoutDecideDone'));
       onClose();
     } catch (failure: unknown) {
@@ -249,6 +255,7 @@ function RefundRow(props: {
   readonly onChanged: () => Promise<void>;
 }): React.JSX.Element {
   const { order, refund, canDecide, canEdit, onChanged } = props;
+  const scope = useCheckoutScope();
   const [sending, setSending] = React.useState(false);
   const [deciding, setDeciding] = React.useState(false);
   const [error, setError] = React.useState('');
@@ -259,7 +266,7 @@ function RefundRow(props: {
     setError('');
     try {
       const { reference, amount } = refund;
-      announce(await refundCheckoutOrder(order.id, { reference, amount }), reference);
+      announce(await refundCheckoutOrder(scope, order.id, { reference, amount }), reference);
     } catch (failure: unknown) {
       setError(refundError(failure));
     }

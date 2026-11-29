@@ -13,6 +13,7 @@ import { errorText, railLabel, shortKey } from './checkoutPresentation';
 import { isKnownRail, railKeyFields, railWebhookEvents } from './checkoutRails';
 import {
   connectCheckoutRail,
+  useCheckoutScope,
   type CheckoutRail,
   type CheckoutSettings,
 } from './consoleCheckoutApi';
@@ -44,6 +45,7 @@ function ConnectModal(props: {
   const titleId = React.useId();
   const label = railLabel(rail.rail);
   const fields = railKeyFields(rail.rail);
+  const scope = useCheckoutScope();
   const [keys, setKeys] = React.useState<Readonly<Record<string, string>>>({});
   const [error, setError] = React.useState('');
   const [sending, setSending] = React.useState(false);
@@ -58,7 +60,7 @@ function ConnectModal(props: {
     setSending(true);
     setError('');
     try {
-      await connectCheckoutRail(rail.rail, Object.fromEntries(values));
+      await connectCheckoutRail(scope, rail.rail, Object.fromEntries(values));
       toast.success(t('checkoutConnectDone', { rail: label }));
       await onConnected();
       onClose();

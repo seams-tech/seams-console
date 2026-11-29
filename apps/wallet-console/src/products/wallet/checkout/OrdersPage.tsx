@@ -22,7 +22,12 @@ import {
   orderBadges,
 } from './checkoutPresentation';
 import { checkoutOrdersHref, readCheckoutOrdersView } from './checkoutRoutes';
-import { ORDERS_PAGE_SIZE, listCheckoutOrders, type CheckoutOrder } from './consoleCheckoutApi';
+import {
+  ORDERS_PAGE_SIZE,
+  listCheckoutOrders,
+  useCheckoutScope,
+  type CheckoutOrder,
+} from './consoleCheckoutApi';
 import { OrderDetail } from './OrderDetail';
 import './checkout.css';
 
@@ -77,12 +82,13 @@ function OrderRow(props: {
 function OrderList(props: { readonly needsReview: boolean }): React.JSX.Element {
   const { needsReview } = props;
   const { go } = useSiteRouter();
+  const scope = useCheckoutScope();
   const [state, setState] = React.useState<OrdersState>({ kind: 'loading' });
 
   React.useEffect(() => {
     let cancelled = false;
     setState({ kind: 'loading' });
-    listCheckoutOrders({ needsReview })
+    listCheckoutOrders(scope, { needsReview })
       .then((orders) => {
         if (!cancelled) setState(readyState(orders, orders.length));
       })
@@ -93,14 +99,14 @@ function OrderList(props: { readonly needsReview: boolean }): React.JSX.Element 
     return () => {
       cancelled = true;
     };
-  }, [needsReview]);
+  }, [needsReview, scope]);
 
   async function showOlder(): Promise<void> {
     if (state.kind !== 'ready') return;
     const { orders } = state;
     setState({ ...state, older: 'loading' });
     try {
-      const page = await listCheckoutOrders({ needsReview, before: orders.at(-1)?.id });
+      const page = await listCheckoutOrders(scope, { needsReview, before: orders.at(-1)?.id });
       setState(readyState([...orders, ...page], page.length));
     } catch (error: unknown) {
       setState({ ...state, older: { message: errorText(error, t('checkoutLoadFailed')) } });

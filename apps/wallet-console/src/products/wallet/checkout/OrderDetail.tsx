@@ -23,6 +23,7 @@ import {
   CheckoutRequestError,
   endCheckoutReview,
   readCheckoutOrder,
+  useCheckoutScope,
   type CheckoutOrderDetail,
   type CheckoutUnexpectedPayment,
 } from './consoleCheckoutApi';
@@ -70,6 +71,7 @@ function ReviewNotice(props: {
   readonly onChanged: () => Promise<void>;
 }): React.JSX.Element {
   const { detail, canEdit, onChanged } = props;
+  const scope = useCheckoutScope();
   const [ending, setEnding] = React.useState(false);
   const [error, setError] = React.useState('');
 
@@ -77,7 +79,7 @@ function ReviewNotice(props: {
     setEnding(true);
     setError('');
     try {
-      await endCheckoutReview(detail.order.id, detail.reviewVersion);
+      await endCheckoutReview(scope, detail.order.id, detail.reviewVersion);
       toast.success(t('checkoutReviewEnded'));
     } catch (failure: unknown) {
       setError(errorText(failure, t('checkoutLoadFailed')));
@@ -143,13 +145,14 @@ export function OrderDetail(props: {
   const session = useDashboardConsoleSession();
   const { project } = useDashboardSelectedContext();
   const canEdit = canDashboardEditProject(session.claims, project);
+  const scope = useCheckoutScope();
   const [state, setState] = React.useState<DetailState>({ kind: 'loading' });
   const lastRead = React.useRef(0);
 
   const load = React.useCallback(async (): Promise<void> => {
     const read = ++lastRead.current;
     try {
-      const detail = await readCheckoutOrder(orderId);
+      const detail = await readCheckoutOrder(scope, orderId);
       // An older read can answer after a newer one.
       if (read === lastRead.current) setState({ kind: 'ready', detail });
     } catch (error: unknown) {
@@ -165,7 +168,7 @@ export function OrderDetail(props: {
         return current;
       });
     }
-  }, [orderId]);
+  }, [orderId, scope]);
 
   React.useEffect(() => {
     void load();

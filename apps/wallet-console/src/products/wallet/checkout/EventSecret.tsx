@@ -7,7 +7,11 @@ import {
   DashboardModalCloseButton,
 } from '@core/dashboard/components/DashboardInlineModal';
 import { errorText } from './checkoutPresentation';
-import { CheckoutRequestError, replaceCheckoutEventSecret } from './consoleCheckoutApi';
+import {
+  CheckoutRequestError,
+  replaceCheckoutEventSecret,
+  useCheckoutScope,
+} from './consoleCheckoutApi';
 
 // Only the button closes the dialog of a secret: no route gives the secret a second time.
 function keepOpen(): void {}
@@ -19,6 +23,16 @@ export function EventSecretModal(props: {
 }): React.JSX.Element {
   const { secret, onSaved } = props;
   const titleId = React.useId();
+  // A reload or a closed tab loses the secret, so the browser asks first.
+  React.useEffect(() => {
+    const ask = (event: BeforeUnloadEvent): void => {
+      event.preventDefault();
+      // Older browsers ask only when the event has a return value.
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', ask);
+    return () => window.removeEventListener('beforeunload', ask);
+  }, []);
   return (
     <DashboardInlineModal
       isOpen
@@ -61,6 +75,7 @@ function ReplaceModal(props: {
 }): React.JSX.Element {
   const { onClose, onMade } = props;
   const titleId = React.useId();
+  const scope = useCheckoutScope();
   const [error, setError] = React.useState('');
   const [sending, setSending] = React.useState(false);
   const close = (): void => {
@@ -71,10 +86,10 @@ function ReplaceModal(props: {
     setSending(true);
     setError('');
     try {
-      onMade(await replaceCheckoutEventSecret());
+      onMade(await replaceCheckoutEventSecret(scope));
     } catch (failure: unknown) {
       const unknown = failure instanceof CheckoutRequestError && failure.outcomeUnknown;
-      setError(unknown ? t('checkoutChangeUnknown') : errorText(failure, t('checkoutLoadFailed')));
+      setError(unknown ? t('checkoutSecretUnknown') : errorText(failure, t('checkoutLoadFailed')));
       setSending(false);
     }
   }

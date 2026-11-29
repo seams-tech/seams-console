@@ -3,7 +3,7 @@ import { Lock } from 'lucide-react';
 import { t } from '@core/i18n';
 import { CheckoutField } from './CheckoutField';
 import { errorText, railLabel } from './checkoutPresentation';
-import { registerCheckoutWalletDomain } from './consoleCheckoutApi';
+import { registerCheckoutWalletDomain, useCheckoutScope } from './consoleCheckoutApi';
 
 const DOMAIN = /^[a-z0-9.-]+\.[a-z]{2,}$/;
 
@@ -11,6 +11,7 @@ type DomainResult = { readonly kind: 'done' | 'failed'; readonly message: string
 
 /** Registers the shop's domain, which the buttons of Apple Pay and Google Pay need. */
 export function WalletDomainSection(): React.JSX.Element {
+  const scope = useCheckoutScope();
   const [domain, setDomain] = React.useState('');
   const [sending, setSending] = React.useState(false);
   const [result, setResult] = React.useState<DomainResult | null>(null);
@@ -24,7 +25,7 @@ export function WalletDomainSection(): React.JSX.Element {
     setSending(true);
     setResult(null);
     try {
-      const rails = await registerCheckoutWalletDomain(name);
+      const rails = await registerCheckoutWalletDomain(scope, name);
       const message =
         rails.length > 0
           ? t('checkoutDomainDone', { domain: name, rails: rails.map(railLabel).join(', ') })
