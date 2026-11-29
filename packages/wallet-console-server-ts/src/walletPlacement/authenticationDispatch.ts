@@ -64,8 +64,11 @@ export async function authenticationHome(
       locator.kind === 'wallet'
         ? await authority.findHome(locator)
         : await authority.findRoute(locator.route);
-    if (!assignment || assignment.state === 'cancelled')
+    if (!assignment || assignment.state === 'cancelled') {
+      // An account can have no wallet. This Gateway then checks the message and answers itself.
+      if (isAuthWorkerRoute(path)) return { kind: 'absent' };
       return rejected(404, 'wallet_home_unavailable');
+    }
     if (
       body &&
       typeof body === 'object' &&
@@ -112,7 +115,13 @@ function authenticationLocator(path: string, body: unknown): AuthenticationLocat
         throw new Error('Invalid unlock backend');
       }
       break;
+    case '/wallet/method-removal':
+    case '/wallet/method-source':
+      // The wallet ID of an account's wallet is the account ID.
+      wallet = 'accountId' in body ? body.accountId : null;
+      break;
     case '/wallet/email-otp/challenge':
+    case '/wallet/email-otp/statement':
     case '/wallet/email-otp/factor-release':
     case '/wallet/email-otp/dev/otp-outbox':
       wallet = 'walletId' in body ? body.walletId : null;
@@ -146,9 +155,16 @@ function isAuthenticationRoute(path: string): boolean {
     path === '/wallet/unlock/challenge' ||
     path === '/wallet/unlock/verify' ||
     path === '/wallet/email-otp/challenge' ||
+    path === '/wallet/email-otp/statement' ||
     path === '/wallet/email-otp/factor-release' ||
-    path === '/wallet/email-otp/dev/otp-outbox'
+    path === '/wallet/email-otp/dev/otp-outbox' ||
+    isAuthWorkerRoute(path)
   );
+}
+
+/** The Auth Worker asks about a method of an account. The message is signed for this route. */
+function isAuthWorkerRoute(path: string): boolean {
+  return path === '/wallet/method-removal' || path === '/wallet/method-source';
 }
 
 function invalidJson(): null {
@@ -224,5 +240,9 @@ async function syncDiscoveryHome(
 }
 
 function isEmailOtpSessionRoute(path: string): boolean {
-  return path === '/wallet/email-otp/challenge' || path === '/wallet/email-otp/factor-release';
+  return (
+    path === '/wallet/email-otp/challenge' ||
+    path === '/wallet/email-otp/statement' ||
+    path === '/wallet/email-otp/factor-release'
+  );
 }

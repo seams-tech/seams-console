@@ -318,6 +318,30 @@ test('wallet homes are independent within a tenant and durable across competing 
       data: { action: 'find', wallet: walletKey('missing') },
     });
     expect(missing.status()).toBe(404);
+    // The wallet of an account takes the method of the account, with its own ID.
+    const accountReservation = reservation('acct_0123456789abcdefABCDEF', homes[0]);
+    for (const walletAuthMethodId of [
+      'passkey_0123456789abcdefABCDEF',
+      'passkey_short',
+      'other_0123456789abcdefABCDEF',
+    ]) {
+      const response = await call(runtime, {
+        ...accountReservation,
+        registrationAllocation: {
+          ...accountReservation.registrationAllocation,
+          walletAuthMethodId,
+        },
+      });
+      if (walletAuthMethodId !== 'passkey_0123456789abcdefABCDEF') {
+        expect(response.status).not.toBe(200);
+        continue;
+      }
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({
+        ok: true,
+        assignment: { registrationAllocation: { walletAuthMethodId } },
+      });
+    }
     for (const order of [
       [0, 1, 2],
       [2, 1, 0],
@@ -884,7 +908,7 @@ test('wallet homes are independent within a tenant and durable across competing 
     const rows = await persisted
       .prepare('SELECT * FROM wallet_homes ORDER BY project_id, wallet_id')
       .all();
-    expect(rows.results).toHaveLength(19);
+    expect(rows.results).toHaveLength(20);
     const admissionObservations = [];
     for (const home of homes) {
       const setup = {

@@ -264,13 +264,33 @@ export class RegistrationSetupAllocation {
       allocationId(raw.preparationId, /^regprep_[A-Za-z0-9_-]+$/u),
       allocationId(raw.walletAuthorityId, /^wallet-authority:[A-Za-z0-9_-]+$/u),
       allocationId(raw.deviceId, /^device:[A-Za-z0-9_-]+$/u),
-      allocationId(raw.walletAuthMethodId, /^wallet-auth-method:[A-Za-z0-9_-]+$/u),
+      allocationId(raw.walletAuthMethodId, WALLET_METHOD_ID),
     );
   }
 
   static isValidated(value: unknown): value is RegistrationSetupAllocation {
     return value instanceof RegistrationSetupAllocation && value.#validated;
   }
+}
+
+// A method that the Gateway makes, or a method of a Seams Auth account, which keeps its ID.
+const ACCOUNT_METHOD_ID = '(?:passkey|email|voiceid)_[A-Za-z0-9_-]{22}';
+const WALLET_METHOD_ID = new RegExp(`^(?:wallet-auth-method:[A-Za-z0-9_-]+|${ACCOUNT_METHOD_ID})$`, 'u');
+const STORED_ACCOUNT_METHOD_ID = new RegExp(`^wallet-auth-method:(${ACCOUNT_METHOD_ID})$`, 'u');
+
+/**
+ * The column takes only `wallet-auth-method:` IDs, and many tables depend on `wallet_homes`. So
+ * an account method is stored behind that prefix. A Gateway's own ID has 43 characters behind
+ * it, so the two never meet.
+ */
+export function storedWalletMethodId(methodId: string): string {
+  return methodId.startsWith('wallet-auth-method:') ? methodId : `wallet-auth-method:${methodId}`;
+}
+
+export function walletMethodIdOfRow(stored: unknown): unknown {
+  return typeof stored === 'string'
+    ? (STORED_ACCOUNT_METHOD_ID.exec(stored)?.[1] ?? stored)
+    : stored;
 }
 
 function allocationId(raw: unknown, pattern: RegExp): string {

@@ -15,6 +15,8 @@ import {
   type WalletHomeAssignment,
   type WalletHomeReservation,
   type WalletHomeReservationInput,
+  storedWalletMethodId,
+  walletMethodIdOfRow,
 } from './home';
 import type { SessionLocator } from './sessionLocators';
 
@@ -90,7 +92,7 @@ export function walletHomeAssignmentFromRow(row: Record<string, unknown>): Walle
     preparationId: row.preparation_id,
     walletAuthorityId: row.wallet_authority_id,
     deviceId: row.device_id,
-    walletAuthMethodId: row.wallet_auth_method_id,
+    walletAuthMethodId: walletMethodIdOfRow(row.wallet_auth_method_id),
   });
   switch (row.state) {
     case 'reserved':
@@ -220,7 +222,7 @@ export class D1WalletHomeDirectory {
         input.proposedRegistrationAllocation.preparationId,
         input.proposedRegistrationAllocation.walletAuthorityId,
         input.proposedRegistrationAllocation.deviceId,
-        input.proposedRegistrationAllocation.walletAuthMethodId,
+        storedWalletMethodId(input.proposedRegistrationAllocation.walletAuthMethodId),
         deploymentLane,
       )
       .first<Record<string, unknown>>();
