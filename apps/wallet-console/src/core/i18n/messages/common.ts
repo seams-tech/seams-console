@@ -218,4 +218,30 @@ export const commonMessages = {
     en: 'Checking your session...',
     ja: 'セッションを確認しています…',
   },
+
+  // Fresh step-up with the member's passkey
+  commonStepUpCancelled: {
+    en: 'Passkey verification was cancelled.',
+    ja: 'パスキーの確認がキャンセルされました。',
+  },
+  commonStepUpFailed: {
+    en: 'Passkey verification failed. Try again.',
+    ja: 'パスキーの確認に失敗しました。もう一度お試しください。',
+  },
+  commonStepUpInvalidCredential: {
+    en: 'The browser returned an invalid passkey credential.',
+    ja: 'ブラウザーから無効なパスキーが返されました。',
+  },
+  commonStepUpNotStarted: {
+    en: 'Could not start passkey verification. Try again.',
+    ja: 'パスキーの確認を開始できませんでした。もう一度お試しください。',
+  },
+  commonStepUpSignInAgain: {
+    en: 'Sign in again to register your first Console passkey.',
+    ja: '最初のConsoleパスキーを登録するには、もう一度サインインしてください。',
+  },
+  commonStepUpUnsupported: {
+    en: 'Use a browser that supports passkey verification.',
+    ja: 'パスキーの確認に対応したブラウザーを使用してください。',
+  },
 } as const satisfies Record<string, Entry>;

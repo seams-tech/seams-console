@@ -3,7 +3,7 @@ import { t } from '@core/i18n';
 import { requireConsoleBaseUrl } from '@core/dashboard/consoleHttp';
 import { buildWalletAcceptHeaders, buildWalletJsonHeaders } from '../consoleWalletHttp';
 import { VerificationMethodChoice, type VerificationMethod } from './VerificationMethodChoice';
-import { verifyCustodyStepUp } from './consoleDerivationRootApi';
+import { verifyConsoleStepUp } from '../consoleStepUp';
 
 type RequestDetails = {
   id: string;
@@ -85,7 +85,7 @@ async function approveBackup(
 ): Promise<void> {
   setState({ kind: 'submitting', details });
   try {
-    await verifyCustodyStepUp();
+    await verifyConsoleStepUp();
     const response = await fetch(`${requireConsoleBaseUrl()}${path}/${action}`, {
       method: 'POST',
       credentials: 'include',

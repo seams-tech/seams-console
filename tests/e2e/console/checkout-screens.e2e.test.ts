@@ -1,0 +1,453 @@
+import { expect, test, type Browser, type Locator, type Page } from '@playwright/test';
+import {
+  openCheckoutConsole,
+  readText,
+  serveLocal,
+  type CheckoutConsole,
+  type CheckoutMember,
+} from '../../helpers/checkoutConsole.fixtures';
+
+// The checkout screens of the Console, from the page to the calls that the checkout service gets.
+// The service is a stand-in with the routes and the rules of the operator API of `@seams/checkout`.
+
+const TOKEN = 'operator-token-of-the-screens-run-00000001';
+const MINUTE = 60_000;
+const NOW = Date.now();
+const PAGE = 50;
+
+type Refund = {
+  id: string;
+  reference: string;
+  amount: number;
+  state: 'pending' | 'succeeded' | 'failed';
+  createdAtMs: number;
+};
+
+type Order = ReturnType<typeof makeOrder>;
+
+function makeOrder(reference: string, amount: number, createdAtMs: number) {
+  return {
+    id: `ord-${reference}`,
+    reference,
+    state: 'paid',
+    currency: 'JPY',
+    amount,
+    lines: [{ name: 'Baumkuchen', unitAmount: amount, quantity: 1 }],
+    shippingAmount: 0,
+    customerEmail: 'buyer@example.com' as string | null,
+    refundedAmount: 0,
+    refunds: [] as Refund[],
+    needsReview: false,
+    disputed: false,
+    expiresAtMs: createdAtMs + 60 * MINUTE,
+    createdAtMs,
+    attempts: [
+      {
+        id: `att-${reference}`,
+        method: 'card',
+        rail: 'stripe',
+        state: 'succeeded',
+        failure: null,
+        createdAtMs,
+      },
+    ],
+  };
+}
+
+type ServiceAnswer = { readonly status: number; readonly body: unknown };
+
+function refuse(status: number, code: string, message: string): ServiceAnswer {
+  return { status, body: { error: { code, message } } };
+}
+
+/** A checkout service of one project, in memory. */
+async function startService() {
+  const orders: Order[] = [];
+  const unexpected = new Map<string, unknown[]>();
+  const reviewVersions = new Map<string, number>();
+  const toDecide = new Set<string>();
+  const accounts = new Map<string, Record<string, string>>();
+  const changes: { readonly path: string; readonly body: any }[] = [];
+  const state = { config: null as any, secrets: 0, loseAnswers: 0, paths: new Set<string>() };
+
+  function settle(order: Order): void {
+    const done = order.refunds.filter((refund) => refund.state === 'succeeded');
+    order.refundedAmount = done.reduce((sum, refund) => sum + refund.amount, 0);
+    if (order.refundedAmount > 0)
+      order.state = order.refundedAmount === order.amount ? 'refunded' : 'partially_refunded';
+  }
+
+  function refund(order: Order, body: any): ServiceAnswer {
+    const existing = order.refunds.find((made) => made.reference === body.reference);
+    if (existing && existing.amount !== body.amount)
+      return refuse(409, 'reference_reused', 'Another refund has this reference');
+    if (existing && toDecide.has(body.reference))
+      return refuse(409, 'refund_not_possible', 'Set the result in the Console');
+    if (!existing) {
+      order.refunds.push({
+        id: `ref-${order.refunds.length + 1}`,
+        reference: body.reference,
+        amount: body.amount,
+        state: 'succeeded',
+        createdAtMs: NOW,
+      });
+    }
+    settle(order);
+    return { status: 200, body: order };
+  }
+
+  function answerOrder(method: string, order: Order, action: string, body: any): ServiceAnswer {
+    if (method === 'GET') {
+      const pending = order.refunds.map(({ reference }) => reference);
+      return {
+        status: 200,
+        body: {
+          order,
+          unexpectedPayments: unexpected.get(order.id) ?? [],
+          refundsToDecide: pending.filter((reference) => toDecide.has(reference)),
+          reviewVersion: reviewVersions.get(order.id) ?? 0,
+        },
+      };
+    }
+    if (action === 'refunds') return refund(order, body);
+    if (action === 'refund-result') {
+      toDecide.delete(body.reference);
+      order.refunds.find(({ reference }) => reference === body.reference)!.state = body.state;
+      settle(order);
+      return { status: 200, body: order };
+    }
+    if (body.reviewVersion !== (reviewVersions.get(order.id) ?? 0))
+      return refuse(409, 'review_outdated', 'The order changed after the review was read');
+    order.needsReview = false;
+    return { status: 200, body: order };
+  }
+
+  function answer(method: string, url: URL, body: any): ServiceAnswer {
+    const [, , , project = '', area, id, action = ''] = url.pathname.split('/');
+    state.paths.add(decodeURIComponent(project));
+    if (method !== 'GET') changes.push({ path: url.pathname.split('/').slice(4).join('/'), body });
+    if (!area && method === 'GET') {
+      const rails = { stripe: ['card', 'konbini'], komoju: ['card', 'konbini', 'paypay'] };
+      return {
+        status: 200,
+        body: {
+          projectId: project,
+          config: state.config,
+          rails: Object.entries(rails).map(([rail, methods]) => ({
+            rail,
+            methods,
+            webhookUrl: `https://checkout.example.com/checkout/webhooks/${rail}/${project}`,
+          })),
+          accounts: [...accounts].map(([rail, { publishableKey }]) => ({
+            rail,
+            public: { publishableKey },
+          })),
+        },
+      };
+    }
+    if (!area) {
+      const eventSecret = state.config ? null : `ces_${++state.secrets}`;
+      state.config = body;
+      return { status: 200, body: { projectId: project, config: body, eventSecret } };
+    }
+    if (area === 'event-secret')
+      return { status: 200, body: { projectId: project, eventSecret: `ces_${++state.secrets}` } };
+    if (area === 'rails') {
+      if (!body.restrictedKey?.startsWith('rk_'))
+        return refuse(400, 'invalid_request', 'The checkout accepts only a restricted key');
+      accounts.set(id!, body);
+      return { status: 200, body: { projectId: project, rail: id } };
+    }
+    if (!id) {
+      const before = url.searchParams.get('before');
+      const start = before ? orders.findIndex((order) => order.id === before) + 1 : 0;
+      const reviews = url.searchParams.get('needsReview') === '1';
+      const listed = orders.slice(start).filter((order) => !reviews || order.needsReview);
+      return { status: 200, body: { orders: listed.slice(0, PAGE) } };
+    }
+    const order = orders.find((candidate) => candidate.id === id);
+    if (!order) return refuse(404, 'not_found', 'No such order');
+    return answerOrder(method, order, action, body);
+  }
+
+  const server = await serveLocal(async (request, response) => {
+    const text = await readText(request);
+    const allowed = request.headers.authorization === `Bearer ${TOKEN}`;
+    const { status, body } = allowed
+      ? answer(request.method!, new URL(request.url!, 'http://x'), text ? JSON.parse(text) : null)
+      : refuse(401, 'unauthorized', 'The credential is not valid');
+    if (request.method !== 'GET' && state.loseAnswers > 0) {
+      state.loseAnswers -= 1;
+      request.socket.destroy();
+      return;
+    }
+    response.writeHead(status, { 'content-type': 'application/json' });
+    response.end(JSON.stringify(body));
+  });
+
+  /** Money that no order waited for arrived, as a late webhook reports it. */
+  function receive(order: Order, amount: number): void {
+    const payments = unexpected.get(order.id) ?? [];
+    payments.push({
+      payment_id: `une-${payments.length + 1}`,
+      rail_id: 'komoju',
+      rail_ref: 'p1',
+      amount,
+      currency: 'JPY',
+      reason: 'attempt_not_active',
+      place: null,
+      created_at_ms: NOW,
+    });
+    unexpected.set(order.id, payments);
+    reviewVersions.set(order.id, payments.length);
+    order.needsReview = true;
+  }
+
+  return { orders, toDecide, accounts, changes, state, receive, ...server };
+}
+
+type Service = Awaited<ReturnType<typeof startService>>;
+
+let service: Service;
+let shop: CheckoutConsole;
+
+test.describe.configure({ mode: 'serial' });
+test.setTimeout(120_000);
+
+// eslint-disable-next-line no-empty-pattern -- Playwright gives the test info after the fixtures.
+test.beforeAll(async ({}, testInfo) => {
+  testInfo.setTimeout(120_000);
+  service = await startService();
+  shop = await openCheckoutConsole({
+    cacheDir: testInfo.outputPath('vite'),
+    service: { origin: service.origin, token: TOKEN },
+  });
+});
+
+test.afterAll(async () => {
+  await shop?.close();
+  await service?.close();
+});
+
+async function open(browser: Browser, member: CheckoutMember, pathname: string): Promise<Page> {
+  const context = await browser.newContext({ locale: 'en-US' });
+  const page = await shop.openAs(context, member);
+  page.setDefaultTimeout(30_000);
+  await page.goto(shop.href(pathname));
+  return page;
+}
+
+const visible = (locator: Locator) => expect(locator).toBeVisible({ timeout: 30_000 });
+const button = (page: Page | Locator, name: string) => page.getByRole('button', { name });
+
+test('an owner makes the checkout of an environment and connects an account', async ({
+  browser,
+}) => {
+  const page = await open(browser, 'owner', '/dashboard/checkout/settings');
+  await expect(button(page, 'Connect Stripe')).toBeDisabled({ timeout: 60_000 });
+  await page.getByLabel('Provider of Card payments').selectOption('Stripe');
+  await visible(page.getByText('Not shown to customers: Stripe is not connected.'));
+
+  // Two wrong fields, then the first save. It needs the owner's passkey, and shows the secret once.
+  await page.getByLabel('Event URL of your server').fill('http://shop.example.com');
+  await page.getByLabel('Days that a voucher stays payable').fill('61');
+  await button(page, 'Save with passkey').click();
+  await visible(page.getByText('Enter a URL that starts with https://.'));
+  await visible(page.getByText('Enter a whole number of days from 1 to 60.'));
+  expect(service.changes).toEqual([]);
+  await page.getByLabel('Event URL of your server').fill(' https://shop.example.com/events ');
+  await page.getByLabel('Days that a voucher stays payable').fill('7');
+  await button(page, 'Save with passkey').click();
+  const dialog = page.getByRole('dialog');
+  await visible(dialog.getByText('ces_1'));
+  await page.keyboard.press('Escape');
+  await visible(dialog.getByText('ces_1'));
+  await button(dialog, 'I saved it').click();
+  const config = { routing: { card: 'stripe' }, eventUrl: 'https://shop.example.com/events' };
+  expect(service.changes).toEqual([{ path: '', body: { ...config, voucherDays: 7 } }]);
+
+  await button(page, 'Connect Stripe').click();
+  await visible(dialog.getByText('https://checkout.example.com/checkout/webhooks/stripe/'));
+  await dialog.getByLabel('Publishable key').fill('pk_test_abcdefgh8sK2');
+  await dialog.getByLabel('Restricted key').fill('sk_test_wrong');
+  await dialog.getByLabel('Webhook signing secret').fill('whsec_1');
+  await button(dialog, 'Connect with passkey').click();
+  await visible(dialog.getByText('The checkout accepts only a restricted key'));
+  await dialog.getByLabel('Restricted key').fill('rk_test_right');
+  await button(dialog, 'Connect with passkey').click();
+  await visible(page.getByText('pk_test_…8sK2'));
+  await expect(page.getByText('Not shown to customers')).toHaveCount(0);
+  expect(service.accounts.get('stripe')).toEqual({
+    publishableKey: 'pk_test_abcdefgh8sK2',
+    restrictedKey: 'rk_test_right',
+    webhookSecret: 'whsec_1',
+  });
+
+  // A save replaces all settings. It never undoes a change that the page did not read, and it
+  // keeps the settings that the form does not show.
+  const other = { ...service.state.config, identity: { issuer: 'https://login' } };
+  service.state.config = other;
+  const route = page.getByLabel('Provider of PayPay payments');
+  await route.selectOption('KOMOJU');
+  await button(page, 'Save with passkey').click();
+  await visible(page.getByText('Another member changed these settings.'));
+  expect(service.state.config).toBe(other);
+  await page.reload();
+  await route.selectOption('KOMOJU');
+  await button(page, 'Save with passkey').click();
+  await visible(page.getByText('Saved.'));
+  expect(service.state.config).toEqual({
+    routing: { card: 'stripe', paypay: 'komoju' },
+    eventUrl: 'https://shop.example.com/events',
+    voucherDays: 7,
+    identity: { issuer: 'https://login' },
+  });
+
+  await button(page, 'Make a new secret').click();
+  await button(dialog, 'Make it with passkey').click();
+  await visible(dialog.getByText('ces_2'));
+  await button(dialog, 'I saved it').click();
+
+  // Each call went to the environment that the owner selected, and the log has no key.
+  expect([...service.state.paths]).toEqual([shop.environment]);
+  const events = await shop.auditEvents();
+  expect(events.filter(({ action }) => action === 'checkout.rail.connect')).toHaveLength(2);
+  expect(JSON.stringify(events)).not.toMatch(/rk_test|whsec_|ces_/);
+});
+
+test('a member reads all orders in pages, and the filter stays on the way back', async ({
+  browser,
+}) => {
+  for (let index = 0; index < PAGE + 5; index++)
+    service.orders.push(makeOrder(`order-${100 - index}`, 1000 + index, NOW - index * MINUTE));
+  const dollars = service.orders[1]!;
+  Object.assign(dollars, { currency: 'USD', amount: 1250, customerEmail: null });
+  Object.assign(service.orders[2]!, { state: 'open', attempts: [] });
+  service.receive(service.orders[3]!, 1003);
+
+  const page = await open(browser, 'viewer', '/dashboard/checkout/orders');
+  const rows = page.getByRole('row');
+  await expect(rows).toHaveCount(PAGE + 1, { timeout: 60_000 });
+  await expect(rows.filter({ hasText: 'order-99' })).toContainText('$12.50');
+  await expect(rows.filter({ hasText: 'order-98' })).toContainText('Open');
+  await button(page, 'Show older orders').click();
+  await expect(rows).toHaveCount(PAGE + 6);
+  await expect(button(page, 'Show older orders')).toHaveCount(0);
+  const names = await page.getByRole('cell').getByRole('link').allTextContents();
+  expect(new Set(names).size).toBe(PAGE + 5);
+
+  await page.getByLabel('Needs review only').check();
+  await expect(rows).toHaveCount(2);
+  await page.getByRole('link', { name: 'order-97' }).click();
+  await visible(page.getByText('¥1,003 at KOMOJU'));
+  // A viewer changes nothing.
+  await expect(button(page, 'End review')).toHaveCount(0);
+  await expect(button(page, 'Refund with passkey')).toHaveCount(0);
+  await page.getByRole('link', { name: 'All orders' }).click();
+  await expect(rows).toHaveCount(2);
+
+  await page.goto(shop.href('/dashboard/checkout/settings'));
+  await visible(page.getByText('Only an owner, or an admin who can manage projects'));
+  await expect(page.getByLabel('Provider of Card payments')).toBeDisabled();
+  await expect(page.getByRole('button', { name: /passkey|Connect|Replace|secret/ })).toHaveCount(0);
+  await page.goto(shop.href('/dashboard/checkout/orders/ord-unknown'));
+  await visible(page.getByText('This environment has no such order.'));
+});
+
+test('an editor refunds with a passkey, and a lost answer never refunds twice', async ({
+  browser,
+}) => {
+  const [order, dollars] = service.orders as [Order, Order];
+  const page = await open(browser, 'editor', `/dashboard/checkout/orders/${order.id}`);
+  const amount = page.getByLabel('Amount, at most');
+  const name = page.getByLabel('Your name for this refund');
+  const send = button(page, 'Refund with passkey');
+  await amount.waitFor({ timeout: 60_000 });
+  service.changes.length = 0;
+  for (const wrong of ['', '0', '1001', '1.5', '1,00', '-1', 'all']) {
+    await amount.fill(wrong);
+    await send.click();
+    await expect(page.getByRole('alert')).toHaveText('Enter an amount from ¥1 to ¥1,000.');
+  }
+  await amount.fill('￥400');
+  await send.click();
+  await expect(page.getByRole('alert')).toHaveText('Enter a name for the refund.');
+  expect(service.changes).toEqual([]);
+
+  // The service makes the refund, and its answer is lost.
+  service.state.loseAnswers = 1;
+  await name.fill('return-1');
+  await send.click();
+  await expect(page.getByRole('alert')).toContainText('Send the same refund again');
+  await visible(page.getByText('return-1'));
+  await expect(amount).toHaveValue('￥400');
+  await expect(send).toBeEnabled();
+  await send.click();
+  await visible(page.getByText('The refund is complete.'));
+  await expect(amount).toHaveValue('');
+  expect(order.refunds).toMatchObject([{ reference: 'return-1', amount: 400 }]);
+  const sent = { path: `orders/${order.id}/refunds`, body: { reference: 'return-1', amount: 400 } };
+  expect(service.changes).toEqual([sent, sent]);
+  await visible(page.getByText('Refunded ¥400'));
+
+  // A name of another refund would give that refund back, so it is not sent.
+  await amount.fill('100');
+  await name.fill('return-1');
+  await send.click();
+  await expect(page.getByRole('alert')).toContainText('already has a refund with this name');
+  expect(service.changes).toHaveLength(2);
+
+  await page.getByRole('link', { name: 'All orders' }).click();
+  await page.getByRole('link', { name: dollars.reference }).click();
+  await page.getByLabel('Amount, at most $12.50').fill('5.2');
+  await name.fill('part');
+  await send.click();
+  await visible(page.getByText('Refunded $5.20'));
+  expect(dollars.refunds).toMatchObject([{ amount: 520 }]);
+});
+
+test('an owner sets the result of a refund that the provider cannot find', async ({ browser }) => {
+  const order = service.orders[5]!;
+  const refund = { id: 'ref-1', reference: 'lost', amount: 300, createdAtMs: NOW };
+  order.refunds.push({ ...refund, state: 'pending' });
+  service.toDecide.add('lost');
+  const page = await open(browser, 'owner', `/dashboard/checkout/orders/${order.id}`);
+  await page.getByText('No result').waitFor({ timeout: 60_000 });
+  await expect(page.getByLabel('Amount, at most ¥705')).toBeVisible();
+  await button(page, 'Check again').click();
+  await visible(page.getByText('Set the result in the Console'));
+  await button(page, 'Set the result').click();
+  const dialog = page.getByRole('dialog');
+  await visible(dialog.getByText('Look for a refund of ¥300 in your Stripe dashboard'));
+  service.changes.length = 0;
+  await button(dialog, 'Set with passkey').click();
+  await visible(dialog.getByText('Choose a result.'));
+  expect(service.changes).toEqual([]);
+  await dialog.getByLabel('The refund is not there').check();
+  await button(dialog, 'Set with passkey').click();
+  await expect(dialog).toHaveCount(0);
+  expect(service.changes.at(-1)).toEqual({
+    path: `orders/${order.id}/refund-result`,
+    body: { reference: 'lost', state: 'failed' },
+  });
+  // The amount is free again, and the old message is gone.
+  await expect(page.getByLabel('Amount, at most ¥1,005')).toBeVisible();
+  await expect(page.getByRole('alert')).toHaveCount(0);
+});
+
+test('a review ends only for the money that the member saw', async ({ browser }) => {
+  const order = service.orders[3]!;
+  const page = await open(browser, 'editor', `/dashboard/checkout/orders/${order.id}`);
+  const end = button(page, 'End review');
+  await end.waitFor({ timeout: 60_000 });
+  service.receive(order, 777);
+  await end.click();
+  await visible(page.getByText('The order changed after you read it.'));
+  await visible(page.getByText('¥777 at KOMOJU'));
+  await expect(end).toBeEnabled();
+  await end.click();
+  await visible(page.getByText('Money that arrived beside the order'));
+  await visible(page.getByText('¥777 at KOMOJU'));
+  await expect(end).toHaveCount(0);
+  expect(order.needsReview).toBe(false);
+});

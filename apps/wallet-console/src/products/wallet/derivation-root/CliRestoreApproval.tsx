@@ -2,7 +2,7 @@ import React from 'react';
 import { t } from '@core/i18n';
 import { requireConsoleBaseUrl } from '@core/dashboard/consoleHttp';
 import { buildWalletAcceptHeaders, buildWalletJsonHeaders } from '../consoleWalletHttp';
-import { verifyCustodyStepUp } from './consoleDerivationRootApi';
+import { verifyConsoleStepUp } from '../consoleStepUp';
 
 type Details = {
   id: string;
@@ -80,7 +80,7 @@ async function decide(
 ) {
   setState({ kind: 'submitting', details });
   try {
-    await verifyCustodyStepUp();
+    await verifyConsoleStepUp();
     const response = await fetch(`${requireConsoleBaseUrl()}${path}/${action}`, {
       method: 'POST',
       credentials: 'include',

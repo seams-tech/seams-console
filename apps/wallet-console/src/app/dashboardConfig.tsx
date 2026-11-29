@@ -8,6 +8,13 @@ import { TeamMembersPage } from '@core/dashboard/routes/team-members/page';
 import { DashboardOnboardingPage } from '@core/dashboard/routes/onboarding/page';
 import type { ApiCredentialScopeCatalog } from '@core/dashboard/routes/api-keys/apiKeyScopeCatalog';
 import { AuditLogsPage, type AuditApprovalIntegration } from '@core/dashboard/routes/audit/page';
+import { CheckoutOrdersPage } from '@wallet-product/checkout/OrdersPage';
+import { CheckoutSettingsPage } from '@wallet-product/checkout/SettingsPage';
+import {
+  CHECKOUT_ORDERS_ROUTE,
+  CHECKOUT_SETTINGS_ROUTE,
+  isCheckoutOrdersPath,
+} from '@wallet-product/checkout/checkoutRoutes';
 import { GasSponsorshipPage } from '@wallet-product/gas-sponsorship/page';
 import { DerivationRootSecurityPage } from '@wallet-product/derivation-root/page';
 import { TenantDeploymentPage } from '@wallet-product/tenant-deployment/page';
@@ -44,9 +51,11 @@ import {
   FuelIcon,
   KeyRoundIcon,
   LayoutDashboardIcon,
+  ReceiptTextIcon,
   ScaleIcon,
   ScrollTextIcon,
   ServerIcon,
+  StoreIcon,
   TimerIcon,
   UserCogIcon,
   WalletCardsIcon,
@@ -69,11 +78,14 @@ export type WalletDashboardRoute =
   | '/dashboard/derivation-root'
   | '/dashboard/deployment-status'
   | '/dashboard/wallet-sessions'
-  | '/dashboard/gas-sponsorship';
+  | '/dashboard/gas-sponsorship'
+  | typeof CHECKOUT_ORDERS_ROUTE
+  | typeof CHECKOUT_SETTINGS_ROUTE;
 export type ComposedDashboardRoute = DashboardRoute | WalletDashboardRoute;
 export type ComposedSidebarGroupKey =
   | SidebarGroupKey
   | 'operationsSecurity'
+  | 'checkout'
   | 'account'
   | 'support';
 type ComposedSidebarItem = SidebarItem<ComposedDashboardRoute>;
@@ -99,6 +111,10 @@ const walletsRoutesEnabled =
 // Rotation/status and full-shell navigation have been exercised locally.
 const derivationRootRoutesEnabled =
   String(import.meta.env.VITE_DASHBOARD_DERIVATION_ROOT_ENABLED ?? '').trim() === 'true';
+
+// Enable per deployment, with the checkout service and its operator token.
+const checkoutRoutesEnabled =
+  String(import.meta.env.VITE_DASHBOARD_CHECKOUT_ENABLED ?? '').trim() === 'true';
 
 const walletApiKeyScopeCatalog: ApiCredentialScopeCatalog = {
   options: API_CREDENTIAL_SCOPE_OPTIONS,
@@ -218,6 +234,22 @@ function WalletWalletSessionsPage(): React.JSX.Element {
   return (
     <WalletServiceGate>
       <WalletSessionsPage />
+    </WalletServiceGate>
+  );
+}
+
+function WalletCheckoutOrdersPage(): React.JSX.Element {
+  return (
+    <WalletServiceGate>
+      <CheckoutOrdersPage />
+    </WalletServiceGate>
+  );
+}
+
+function WalletCheckoutSettingsPage(): React.JSX.Element {
+  return (
+    <WalletServiceGate>
+      <CheckoutSettingsPage />
     </WalletServiceGate>
   );
 }
@@ -416,6 +448,30 @@ const sidebarGroups: ComposedSidebarGroup[] = [
     items: operationsSecurityItems,
   },
   {
+    key: 'checkout',
+    label: t('navCheckout'),
+    items: checkoutRoutesEnabled
+      ? [
+          {
+            key: 'checkout-orders',
+            label: t('navCheckoutOrders'),
+            path: CHECKOUT_ORDERS_ROUTE,
+            icon: ReceiptTextIcon,
+            component: WalletCheckoutOrdersPage,
+            context: 'wallet',
+          },
+          {
+            key: 'checkout-settings',
+            label: t('navCheckoutSettings'),
+            path: CHECKOUT_SETTINGS_ROUTE,
+            icon: StoreIcon,
+            component: WalletCheckoutSettingsPage,
+            context: 'wallet',
+          },
+        ]
+      : [],
+  },
+  {
     key: 'account',
     label: t('navAccount'),
     items: [
@@ -494,6 +550,7 @@ export const DEFAULT_EXPANDED_SIDEBAR_GROUPS: ExpandedSidebarGroupsState<Compose
     overview: true,
     administration: true,
     operationsSecurity: true,
+    checkout: true,
     account: true,
     support: true,
   };
@@ -528,6 +585,10 @@ export function getRouteFromPathname(pathname: string): ComposedDashboardRoute |
   if (normalizedPathname === '/dashboard/billing') return '/dashboard/billing/account';
   if (/^\/dashboard\/(?:billing\/)?invoices(?:\/[^/]+)?$/.test(normalizedPathname)) {
     return '/dashboard/invoices';
+  }
+  // One order is a place in the order list.
+  if (checkoutRoutesEnabled && isCheckoutOrdersPath(normalizedPathname)) {
+    return CHECKOUT_ORDERS_ROUTE;
   }
 
   for (const group of SIDEBAR_GROUPS) {

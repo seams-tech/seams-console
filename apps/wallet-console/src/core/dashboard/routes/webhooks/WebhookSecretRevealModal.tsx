@@ -49,7 +49,11 @@ function WebhookSecretRevealBody(props: {
         </span>
         <div className="dashboard-webhook-secret__value">
           <code>{reveal.signingSecret}</code>
-          <CopyButton text={reveal.signingSecret} ariaLabel={t('webhooksCopySecretAria')} />
+          <CopyButton
+            className="dashboard-context-copy"
+            text={reveal.signingSecret}
+            ariaLabel={t('webhooksCopySecretAria')}
+          />
         </div>
       </div>
 

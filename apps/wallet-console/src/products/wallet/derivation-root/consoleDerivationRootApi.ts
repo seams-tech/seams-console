@@ -1,17 +1,7 @@
 import { recoveryBackupConflictMessage } from './derivationRootPresentation';
-import {
-  consoleErrorMessage,
-  fetchConsoleEndpoint,
-  parseConsoleJson,
-  requireConsoleBaseUrl,
-} from '@core/dashboard/consoleHttp';
-import { buildWalletAcceptHeaders, buildWalletJsonHeaders } from '../consoleWalletHttp';
-import {
-  clearStepUpEnrollmentProof,
-  readStepUpEnrollmentProof,
-  rememberStepUpEnrollmentReturn,
-} from '@core/auth/stepUpEnrollmentProof';
-import { markDashboardConsoleSignOut } from '@core/dashboard/consoleSession';
+import { consoleErrorMessage, parseConsoleJson } from '@core/dashboard/consoleHttp';
+import { sendWithConsoleStepUp } from '../consoleStepUp';
+import { fetchWalletConsole, isResponseObject } from '../consoleWalletHttp';
 import type {
   TenantRootRecoveryBackupV1,
   TenantRootRecoveryGovernanceV1,
@@ -41,10 +31,6 @@ type StatusResponse = {
   readonly status?: TenantRootSecurityStatusV1;
 };
 
-type StepUpCeremony =
-  | { readonly kind: 'registration'; readonly enrollmentProof: string }
-  | { readonly kind: 'assertion'; readonly enrollmentProof?: never };
-
 export type DashboardRotationOutcome =
   | {
       readonly kind: 'complete';
@@ -65,110 +51,17 @@ export type DashboardRotationOutcome =
       readonly receiptDigest?: never;
     };
 
-function responseObject(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
-
 async function rotationPost(path: string, body: unknown): Promise<Response> {
-  const base = requireConsoleBaseUrl();
-  return fetchConsoleEndpoint(
-    `${base}${path}`,
-    {
-      method: 'POST',
-      headers: buildWalletJsonHeaders(),
-      credentials: 'include',
-      cache: 'no-store',
-      body: JSON.stringify(body),
-    },
-    { baseUrl: base, path, operation: 'Operational share rotation' },
-  );
-}
-
-async function stepUpOptions(ceremony: StepUpCeremony): Promise<Response> {
-  const body =
-    ceremony.kind === 'registration' ? { enrollmentProof: ceremony.enrollmentProof } : {};
-  return rotationPost(`/console/step-up/webauthn/${ceremony.kind}/options`, body);
-}
-
-async function verifyStepUpCredential(
-  ceremony: StepUpCeremony,
-  credential: Credential | null,
-): Promise<void> {
-  if (credential === null)
-    throw new DOMException('Passkey verification was cancelled.', 'AbortError');
-  if (!(credential instanceof PublicKeyCredential))
-    throw new Error('The browser returned an invalid passkey credential.');
-  const result = await rotationPost(`/console/step-up/webauthn/${ceremony.kind}/verify`, {
-    response: JSON.stringify(credential.toJSON()),
-    credentialIdB64u: credential.id,
-    ...(ceremony.kind === 'registration' ? { enrollmentProof: ceremony.enrollmentProof } : {}),
+  return fetchWalletConsole({
+    method: 'POST',
+    path,
+    body,
+    operation: 'Operational share rotation',
   });
-  if (ceremony.kind === 'registration' && result.status === 403) returnToFreshSignIn();
-  if (!result.ok) throw new Error('Passkey verification failed. Try again.');
-}
-
-async function ceremonyOptions(response: Response): Promise<string> {
-  const body: unknown = await parseConsoleJson(response);
-  if (
-    !response.ok ||
-    !responseObject(body) ||
-    body.ok !== true ||
-    typeof body.options !== 'string'
-  ) {
-    throw new Error('Could not start passkey verification. Try again.');
-  }
-  return body.options;
-}
-
-function returnToFreshSignIn(): never {
-  rememberStepUpEnrollmentReturn();
-  markDashboardConsoleSignOut();
-  window.location.assign('/dashboard/login');
-  throw new Error('Sign in again to register your first Console passkey.');
-}
-
-async function firstEnrollmentOptions(enrollmentProof: string): Promise<string> {
-  const response = await stepUpOptions({ kind: 'registration', enrollmentProof });
-  if (response.status === 403) return returnToFreshSignIn();
-  return ceremonyOptions(response);
-}
-
-export async function verifyCustodyStepUp(): Promise<void> {
-  if (
-    typeof PublicKeyCredential === 'undefined' ||
-    typeof PublicKeyCredential.parseRequestOptionsFromJSON !== 'function'
-  ) {
-    throw new Error('Use a browser that supports passkey verification.');
-  }
-  let assertion = await stepUpOptions({ kind: 'assertion' });
-  if (assertion.status === 409) {
-    const refusal: unknown = await parseConsoleJson(assertion);
-    if (!responseObject(refusal) || refusal.code !== 'no_credential_registered') {
-      throw new Error('Could not start passkey verification. Try again.');
-    }
-    const enrollmentProof = readStepUpEnrollmentProof();
-    if (!enrollmentProof) returnToFreshSignIn();
-    const options = PublicKeyCredential.parseCreationOptionsFromJSON(
-      JSON.parse(await firstEnrollmentOptions(enrollmentProof)),
-    );
-    await verifyStepUpCredential(
-      { kind: 'registration', enrollmentProof },
-      await navigator.credentials.create({ publicKey: options }),
-    );
-    clearStepUpEnrollmentProof();
-    assertion = await stepUpOptions({ kind: 'assertion' });
-  }
-  const options = PublicKeyCredential.parseRequestOptionsFromJSON(
-    JSON.parse(await ceremonyOptions(assertion)),
-  );
-  await verifyStepUpCredential(
-    { kind: 'assertion' },
-    await navigator.credentials.get({ publicKey: options }),
-  );
 }
 
 function rotationOutcome(body: unknown, operationId: string): DashboardRotationOutcome {
-  if (!responseObject(body))
+  if (!isResponseObject(body))
     throw new Error('The rotation outcome is unknown. Retry the same operation.');
   if (
     body.ok === true &&
@@ -207,19 +100,13 @@ function rotationOutcome(body: unknown, operationId: string): DashboardRotationO
 export async function readOperationalShareRotation(
   operationId: string,
 ): Promise<DashboardRotationOutcome> {
-  const base = requireConsoleBaseUrl();
-  const response = await fetchConsoleEndpoint(
-    `${base}${ROTATION_STATUS_PATH}?operationId=${encodeURIComponent(operationId)}`,
-    {
-      method: 'GET',
-      headers: buildWalletAcceptHeaders(),
-      credentials: 'include',
-      cache: 'no-store',
-    },
-    { baseUrl: base, path: ROTATION_STATUS_PATH, operation: 'Rotation status' },
-  );
+  const response = await fetchWalletConsole({
+    method: 'GET',
+    path: `${ROTATION_STATUS_PATH}?operationId=${encodeURIComponent(operationId)}`,
+    operation: 'Rotation status',
+  });
   const body: unknown = await parseConsoleJson(response);
-  if (!response.ok || !responseObject(body) || body.ok !== true)
+  if (!response.ok || !isResponseObject(body) || body.ok !== true)
     throw new Error('Could not read rotation progress. Retry to resume.');
   if (body.operation === null)
     return {
@@ -228,7 +115,7 @@ export async function readOperationalShareRotation(
       message: 'This rotation has not been recorded. Retry to submit it.',
     };
   const operation = body.operation;
-  if (!responseObject(operation)) throw new Error('Could not read rotation progress.');
+  if (!isResponseObject(operation)) throw new Error('Could not read rotation progress.');
   if (operation.status === 'accepted')
     return rotationOutcome(operation.acceptedResult, operationId);
   if (operation.status === 'failed' || operation.status === 'authorization_expired') {
@@ -258,19 +145,13 @@ export type DashboardDerivationRootStatus =
   | { readonly kind: 'not_provisioned'; readonly status?: never };
 
 export async function readDerivationRootSecurityStatus(): Promise<DashboardDerivationRootStatus> {
-  const base = requireConsoleBaseUrl();
-  const response = await fetchConsoleEndpoint(
-    `${base}${STATUS_PATH}`,
-    {
-      method: 'GET',
-      headers: buildWalletAcceptHeaders(),
-      credentials: 'include',
-      cache: 'no-store',
-    },
-    { baseUrl: base, path: STATUS_PATH, operation: 'Derivation root status request' },
-  );
+  const response = await fetchWalletConsole({
+    method: 'GET',
+    path: STATUS_PATH,
+    operation: 'Derivation root status request',
+  });
   const raw: unknown = await parseConsoleJson(response);
-  if (response.status === 404 && responseObject(raw) && raw.code === 'tenant_root_not_active') {
+  if (response.status === 404 && isResponseObject(raw) && raw.code === 'tenant_root_not_active') {
     return { kind: 'not_provisioned' };
   }
   const body = raw as StatusResponse | null;
@@ -278,7 +159,7 @@ export async function readDerivationRootSecurityStatus(): Promise<DashboardDeriv
     throw new Error(consoleErrorMessage(response, body, 'Derivation root status request failed'));
   }
   if (
-    !responseObject(raw) ||
+    !isResponseObject(raw) ||
     (raw.recoveryEnrollment !== 'pending' &&
       raw.recoveryEnrollment !== 'ready_to_commit' &&
       raw.recoveryEnrollment !== 'committed')
@@ -288,7 +169,7 @@ export async function readDerivationRootSecurityStatus(): Promise<DashboardDeriv
     );
   const access = raw.recoveryDownloadAccess;
   if (
-    !responseObject(access) ||
+    !isResponseObject(access) ||
     typeof access.deriverA !== 'boolean' ||
     typeof access.deriverB !== 'boolean'
   ) {
@@ -306,14 +187,10 @@ export async function readDerivationRootSecurityStatus(): Promise<DashboardDeriv
 export async function startOperationalShareRotation(input: {
   readonly operationId: string;
 }): Promise<DashboardRotationOutcome> {
-  let response = await rotationPost(ROTATION_PATH, { operationId: input.operationId });
-  let body: unknown = await parseConsoleJson(response);
-  if (response.status === 403 && responseObject(body) && body.code === 'step_up_required') {
-    await verifyCustodyStepUp();
-    response = await rotationPost(ROTATION_PATH, { operationId: input.operationId });
-    body = await parseConsoleJson(response);
-  }
-  if (response.status >= 500 && !(responseObject(body) && body.code === 'dispatch_uncertain')) {
+  const { response, body } = await sendWithConsoleStepUp(() =>
+    rotationPost(ROTATION_PATH, { operationId: input.operationId }),
+  );
+  if (response.status >= 500 && !(isResponseObject(body) && body.code === 'dispatch_uncertain')) {
     throw new Error('The rotation outcome is unknown. Retry to resume this operation.');
   }
   return rotationOutcome(body, input.operationId);
@@ -365,13 +242,9 @@ async function custodyMutation<T>(input: {
   readonly operation: string;
   readonly parseResult: (value: unknown) => T | null;
 }): Promise<DashboardCustodyOutcome<T>> {
-  let response = await rotationPost(input.path, input.body);
-  let raw: unknown = await parseConsoleJson(response);
-  if (response.status === 403 && responseObject(raw) && raw.code === 'step_up_required') {
-    await verifyCustodyStepUp();
-    response = await rotationPost(input.path, input.body);
-    raw = await parseConsoleJson(response);
-  }
+  const { response, body: raw } = await sendWithConsoleStepUp(() =>
+    rotationPost(input.path, input.body),
+  );
   const body = raw as CustodyResponse | null;
   if (
     response.status === 202 &&
@@ -386,7 +259,7 @@ async function custodyMutation<T>(input: {
     };
   }
   if (!response.ok || body?.ok !== true || typeof body.operationId !== 'string') {
-    if (input.path === BACKUP_PATH && response.status === 409 && responseObject(raw)) {
+    if (input.path === BACKUP_PATH && response.status === 409 && isResponseObject(raw)) {
       const code = typeof raw.failureCode === 'string' ? raw.failureCode : raw.code;
       if (typeof code === 'string') {
         throw new Error(`${recoveryBackupConflictMessage(code)} (409: ${code})`);
@@ -406,10 +279,6 @@ async function custodyMutation<T>(input: {
   };
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
-
 /** Installs one recovery governance branch, or records the request for approval. */
 export async function setRecoveryGovernance(input: {
   readonly choice: DashboardRecoveryGovernanceChoice;
@@ -420,7 +289,8 @@ export async function setRecoveryGovernance(input: {
     body: { governance: input.choice, idempotencyKey: input.idempotencyKey },
     operation: 'Recovery governance request',
     parseResult: (value) =>
-      isRecord(value) && (value.kind === 'single_owner_v1' || value.kind === 'two_person_v1')
+      isResponseObject(value) &&
+      (value.kind === 'single_owner_v1' || value.kind === 'two_person_v1')
         ? (value as unknown as TenantRootRecoveryGovernanceV1)
         : null,
   });
@@ -435,7 +305,7 @@ export async function createRecoveryBackup(input: {
     body: { idempotencyKey: input.idempotencyKey },
     operation: 'Recovery backup request',
     parseResult: (value) =>
-      isRecord(value) && typeof value.status === 'string'
+      isResponseObject(value) && typeof value.status === 'string'
         ? (value as unknown as TenantRootRecoveryBackupV1)
         : null,
   });
@@ -466,26 +336,12 @@ function decodeBase64Url(value: string): Uint8Array {
 async function requestRecoveryArtifact(
   artifact: 'deriver_a_package' | 'deriver_b_package' | 'manifest',
 ): Promise<Response> {
-  const base = requireConsoleBaseUrl();
-  const isManifest = artifact === 'manifest';
-  const path = isManifest ? MANIFEST_PATH : ROLE_PACKAGE_PATH;
-  return fetchConsoleEndpoint(
-    `${base}${path}`,
-    {
-      method: isManifest ? 'GET' : 'POST',
-      headers: isManifest ? buildWalletAcceptHeaders() : buildWalletJsonHeaders(),
-      credentials: 'include',
-      cache: 'no-store',
-      ...(isManifest
-        ? {}
-        : {
-            body: JSON.stringify({
-              role: artifact === 'deriver_a_package' ? 'deriver_a' : 'deriver_b',
-            }),
-          }),
-    },
-    { baseUrl: base, path, operation: 'Recovery artifact download' },
-  );
+  const operation = 'Recovery artifact download';
+  if (artifact === 'manifest') {
+    return fetchWalletConsole({ method: 'GET', path: MANIFEST_PATH, operation });
+  }
+  const role = artifact === 'deriver_a_package' ? 'deriver_a' : 'deriver_b';
+  return fetchWalletConsole({ method: 'POST', path: ROLE_PACKAGE_PATH, body: { role }, operation });
 }
 
 export async function downloadRecoveryArtifact(input: {
@@ -494,17 +350,12 @@ export async function downloadRecoveryArtifact(input: {
   readonly recoverySetId: string;
 }): Promise<DashboardRecoveryArtifact> {
   const isManifest = input.artifact === 'manifest';
-  let response = await requestRecoveryArtifact(input.artifact);
-  let raw: unknown = await parseConsoleJson(response);
-  if (response.status === 403 && responseObject(raw) && raw.code === 'step_up_required') {
-    await verifyCustodyStepUp();
-    response = await requestRecoveryArtifact(input.artifact);
-    raw = await parseConsoleJson(response);
-  }
-  const body = raw;
+  const { response, body } = await sendWithConsoleStepUp(() =>
+    requestRecoveryArtifact(input.artifact),
+  );
   if (
     !response.ok ||
-    !responseObject(body) ||
+    !isResponseObject(body) ||
     body.ok !== true ||
     typeof body.artifactB64u !== 'string' ||
     typeof body.contentDigestB64u !== 'string'
@@ -527,21 +378,14 @@ export async function downloadRecoveryArtifact(input: {
 }
 
 export async function createDerivationRoot(operationId: string): Promise<void> {
-  const base = requireConsoleBaseUrl();
-  const path = '/console/tenant-root/creation';
-  const response = await fetchConsoleEndpoint(
-    `${base}${path}`,
-    {
-      method: 'POST',
-      headers: buildWalletJsonHeaders(),
-      credentials: 'include',
-      cache: 'no-store',
-      body: JSON.stringify({ operationId }),
-    },
-    { baseUrl: base, path, operation: 'Create derivation root' },
-  );
+  const response = await fetchWalletConsole({
+    method: 'POST',
+    path: '/console/tenant-root/creation',
+    body: { operationId },
+    operation: 'Create derivation root',
+  });
   const body: unknown = await parseConsoleJson(response);
-  if (!response.ok || !responseObject(body) || body.ok !== true || body.status !== 'ACTIVE') {
+  if (!response.ok || !isResponseObject(body) || body.ok !== true || body.status !== 'ACTIVE') {
     throw new Error(
       consoleErrorMessage(
         response,
@@ -553,7 +397,7 @@ export async function createDerivationRoot(operationId: string): Promise<void> {
 }
 
 function parseCommittedPair(value: unknown): true | null {
-  return isRecord(value) &&
+  return isResponseObject(value) &&
     typeof value.deriverAFingerprintB64u === 'string' &&
     typeof value.deriverBFingerprintB64u === 'string'
     ? true

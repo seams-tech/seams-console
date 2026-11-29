@@ -9767,6 +9767,7 @@ select.dashboard-input {
 .dashboard-webhook-secret__value code {
   flex: 1 1 auto;
   min-width: 0;
+  font-family: var(--console-font-mono);
   font-size: var(--dashboard-text-supporting);
   line-height: 1.5;
   word-break: break-all;

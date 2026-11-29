@@ -1,16 +1,13 @@
 import { expect, test } from '@playwright/test';
-import { createHmac, timingSafeEqual } from 'node:crypto';
-import { readFile, readdir } from 'node:fs/promises';
-import { createServer, type IncomingMessage, type Server } from 'node:http';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
-import { Miniflare, Response as MiniflareResponse } from 'miniflare';
-import { unstable_splitSqlQuery } from 'wrangler';
+import {
+  Miniflare,
+  Response as MiniflareResponse,
+  type Request as MiniflareRequest,
+} from 'miniflare';
 import { isD1DatabaseLike } from '@seams/host/cloud-host';
 import { createD1ConsoleAuditService } from '../../../packages/console-server-ts/src/audit/d1';
 import { ConsoleSessionService } from '../../../packages/console-server-ts/src/boundary/session';
-import type { D1DatabaseLike } from '../../../packages/console-server-ts/src/boundary/d1';
 import { createD1ConsoleOrgProjectService } from '../../../packages/console-server-ts/src/orgProjectEnv/d1';
 import { createAppSessionConsoleAuthAdapter } from '../../../packages/console-server-ts/src/router/consoleAppSessionAuth';
 import { createD1ConsoleOrganizationAccessService } from '../../../packages/console-server-ts/src/teamRbac/d1';
@@ -20,15 +17,21 @@ import { createD1ConsoleWalletEnvironmentService } from '../../../packages/walle
 import { authenticateWalletConsoleRequest } from '../../../packages/wallet-console-server-ts/src/router/walletConsoleAuth';
 import { createD1TenantRootStepUpStoreV1 } from '../../../packages/wallet-console-server-ts/src/tenantRootSecurity/stepUpStore';
 import { tenantRootRequestSessionIdV1 } from '../../../packages/wallet-console-server-ts/src/tenantRootSecurity/routeGuard';
+import {
+  migrateConsole,
+  readText,
+  repository,
+  serveLocal,
+  signToken,
+  verifyToken,
+} from '../../helpers/checkoutConsole.fixtures';
 import { createInMemoryConsoleSessionRevocationStore } from '../../helpers/consoleSessionRevocationStore';
 
 // The Console's checkout routes, from the session of a member to the call that reaches the
 // checkout service: who can do what, in which environment, and what the audit log keeps.
 
-const repository = fileURLToPath(new URL('../../../', import.meta.url));
 const namespace = 'checkout-acceptance';
 const OPERATOR_TOKEN = 'operator-token-of-the-acceptance-run-0001';
-const TOKEN_SECRET = 'isolated-checkout-session-secret';
 const PROVIDER_KEY = 'rk_test_secret_of_the_merchant';
 const SHOP = { org: 'org_shop', project: 'project_shop', environment: 'project_shop:prod' };
 const OTHER = { org: 'org_other', project: 'project_other', environment: 'project_other:prod' };
@@ -41,55 +44,18 @@ type Seen = { method: string; path: string; authorization: string | undefined; b
 async function startService() {
   const seen: Seen[] = [];
   const state = { status: 200, body: {} as unknown, drop: false };
-  const read = async (request: IncomingMessage): Promise<string> => {
-    let text = '';
-    for await (const chunk of request) text += String(chunk);
-    return text;
-  };
-  const server: Server = createServer((request, response) => {
-    void read(request).then((body) => {
-      const { method = '', url = '', headers } = request;
-      seen.push({ method, path: url, authorization: headers.authorization, body });
-      if (state.drop) return request.socket.destroy();
-      response.writeHead(state.status, { 'content-type': 'application/json' });
-      response.end(JSON.stringify(state.body));
-    });
+  const server = await serveLocal(async (request, response) => {
+    const body = await readText(request);
+    const { method = '', url = '', headers } = request;
+    seen.push({ method, path: url, authorization: headers.authorization, body });
+    if (state.drop) {
+      request.socket.destroy();
+      return;
+    }
+    response.writeHead(state.status, { 'content-type': 'application/json' });
+    response.end(JSON.stringify(state.body));
   });
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const address = server.address();
-  if (!address || typeof address === 'string') throw new Error('The service has no port');
-  return {
-    seen,
-    state,
-    origin: `http://127.0.0.1:${address.port}`,
-    close: () => new Promise((resolve) => server.close(resolve)),
-  };
-}
-
-function signToken(input: { payload: Record<string, unknown> }): string {
-  const payload = Buffer.from(JSON.stringify(input.payload)).toString('base64url');
-  return `${payload}.${createHmac('sha256', TOKEN_SECRET).update(payload).digest('base64url')}`;
-}
-
-function verifyToken(token: string): { valid: boolean; payload?: unknown } {
-  const [payload = '', signature = ''] = token.split('.');
-  const expected = createHmac('sha256', TOKEN_SECRET).update(payload).digest();
-  const actual = Buffer.from(signature, 'base64url');
-  if (actual.length !== expected.length || !timingSafeEqual(actual, expected))
-    return { valid: false };
-  return { valid: true, payload: JSON.parse(Buffer.from(payload, 'base64url').toString()) };
-}
-
-async function migrate(database: D1DatabaseLike): Promise<void> {
-  const directory = path.join(
-    repository,
-    'packages/wallet-console-server-ts/migrations/d1-console',
-  );
-  for (const name of (await readdir(directory)).sort()) {
-    if (!name.endsWith('.sql')) continue;
-    const sql = await readFile(path.join(directory, name), 'utf8');
-    for (const statement of unstable_splitSqlQuery(sql)) await database.prepare(statement).run();
-  }
+  return { seen, state, ...server };
 }
 
 async function compose(runtime: Miniflare, service: { origin: string } | null) {
@@ -230,6 +196,12 @@ const ROUTES = {
   configure: ['PUT', '/console/checkout', { routing: {}, eventUrl: null }],
   connect: ['PUT', '/console/checkout/rails/stripe', { restrictedKey: PROVIDER_KEY }],
   refund: ['POST', '/console/checkout/orders/ord-1/refunds', { reference: 'r1', amount: 100 }],
+  decide: [
+    'POST',
+    '/console/checkout/orders/ord-1/refund-result',
+    { reference: 'r1', state: 'failed' },
+  ],
+  secret: ['POST', '/console/checkout/event-secret', {}],
   review: ['POST', '/console/checkout/orders/ord-1/review', { reviewVersion: 1 }],
 } as const;
 
@@ -244,7 +216,7 @@ test('the Console decides who reaches the checkout service, and for which enviro
   try {
     const database = await runtime.getD1Database('CONSOLE_DB');
     if (!isD1DatabaseLike(database)) throw new Error('The D1 binding is unavailable');
-    await migrate(database);
+    await migrateConsole(database);
     const shop = await compose(runtime, service);
     await shop.makeOrganization(SHOP, 'owner');
     await shop.makeOrganization(OTHER, 'stranger');
@@ -286,30 +258,40 @@ test('the Console decides who reaches the checkout service, and for which enviro
       const [method, route, body] = ROUTES[name];
       return shop.call(member, method, route, { body });
     };
-    for (const name of ['configure', 'connect', 'refund', 'review'] as const) {
+    const changes = ['configure', 'connect', 'refund', 'decide', 'secret', 'review'] as const;
+    for (const name of changes) {
       expect((await answerOf('viewer', name)).status, `viewer ${name}`).toBe(403);
     }
     expect((await answerOf('editor', 'review')).status).toBe(200);
-    for (const name of ['configure', 'connect'] as const) {
+    for (const name of ['configure', 'connect', 'secret'] as const) {
       expect((await answerOf('editor', name)).body.code, `editor ${name}`).toBe('forbidden');
     }
-    for (const name of ['configure', 'connect', 'refund'] as const) {
+    const proven = changes.filter((name) => name !== 'review');
+    for (const name of proven) {
       expect((await answerOf('owner', name)).body.code, name).toBe('step_up_required');
     }
-    expect((await answerOf('editor', 'refund')).body.code).toBe('step_up_required');
+    for (const name of ['refund', 'decide'] as const) {
+      expect((await answerOf('editor', name)).body.code, name).toBe('step_up_required');
+    }
 
     await shop.proveNow('owner');
-    service.state.body = { refunds: [{ id: 'ref-1' }] };
-    for (const name of ['configure', 'connect', 'refund'] as const) {
+    const other = { id: 'ref-2', reference: 'r2', state: 'succeeded' };
+    service.state.body = { refunds: [{ id: 'ref-1', reference: 'r1', state: 'pending' }, other] };
+    for (const name of proven) {
       const answer = await answerOf('owner', name);
       expect(answer, name).toMatchObject({ status: 200, body: { ok: true } });
     }
-    expect(service.seen.at(-2)).toMatchObject({
+    const sent = service.seen.slice(-proven.length);
+    expect(sent[1]).toMatchObject({
       method: 'PUT',
       path: `${prefix}/rails/stripe`,
       body: JSON.stringify(ROUTES.connect[2]),
     });
-    expect(service.seen.at(-1)).toMatchObject({ path: `${prefix}/orders/ord-1/refunds` });
+    expect(sent.slice(2).map(({ path: sentPath }) => sentPath)).toEqual([
+      `${prefix}/orders/ord-1/refunds`,
+      `${prefix}/orders/ord-1/refund-result`,
+      `${prefix}/event-secret`,
+    ]);
 
     // A refusal of the service goes to the member. A fault of this deployment does not look like
     // a lost session, and a call with no answer is not reported as made or as refused.
@@ -332,10 +314,12 @@ test('the Console decides who reaches the checkout service, and for which enviro
     const outcomes = checkoutEvents.map((event) => `${event.action}:${event.outcome}`).sort();
     expect(outcomes).toEqual([
       'checkout.configure:SUCCESS',
+      'checkout.event_secret.replace:SUCCESS',
       'checkout.order.refund:FAILURE',
       'checkout.order.refund:FAILURE',
       'checkout.order.refund:PENDING',
       'checkout.order.refund:SUCCESS',
+      'checkout.order.refund_result:SUCCESS',
       'checkout.order.review:SUCCESS',
       'checkout.rail.connect:SUCCESS',
     ]);
@@ -345,7 +329,7 @@ test('the Console decides who reaches the checkout service, and for which enviro
       ),
     ).toMatchObject({
       environmentId: SHOP.environment,
-      metadata: { orderId: 'ord-1', refundId: 'ref-1' },
+      metadata: { orderId: 'ord-1', reference: 'r1', refundId: 'ref-1', refundState: 'pending' },
     });
     const kept = JSON.stringify(events);
     expect(kept).not.toContain(PROVIDER_KEY);
@@ -411,7 +395,7 @@ test('the client works in the Workers runtime, and follows no redirect', async (
       CHECKOUT_SERVICE_ORIGIN: 'https://checkout.acceptance.invalid',
       CHECKOUT_OPERATOR_TOKEN: OPERATOR_TOKEN,
     },
-    outboundService(request) {
+    outboundService(request: MiniflareRequest) {
       seen.push(`${request.method} ${request.url} ${request.headers.get('authorization')}`);
       return answer();
     },

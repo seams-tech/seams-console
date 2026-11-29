@@ -5,7 +5,7 @@ import {
   findConsoleRouteDefinitionForRequest,
 } from '@seams-internal/console-server/router/consoleRouteDefinitions';
 import { authorizeConsoleRouteRequest } from '@seams-internal/console-server/router/consoleRoutePolicy';
-import { headersToRecord } from '@seams/host/cloud-host';
+import { headersToRecord, isPlainObject } from '@seams/host/cloud-host';
 import type { ConsoleWalletEnvironmentService } from '../environments/service';
 import { authenticateWalletConsoleRequest } from '../router/walletConsoleAuth';
 import { createWalletConsoleBaseRouteDefinitions } from '../router/walletConsoleRouteDefinitions';
@@ -55,9 +55,29 @@ type CheckoutAuditEntry = {
   readonly metadata: Record<string, unknown>;
 };
 
-function auditEntry(segments: readonly string[], value: unknown): CheckoutAuditEntry {
+/** The refund that a request names, with what the answer says about it. */
+function namedRefund(body: unknown, value: unknown): Record<string, unknown> {
+  const reference =
+    isPlainObject(body) && typeof body.reference === 'string' ? body.reference : null;
+  const refunds = isPlainObject(value) && Array.isArray(value.refunds) ? value.refunds : [];
+  const made = refunds.find((refund) => isPlainObject(refund) && refund.reference === reference);
+  return { reference, refundId: made?.id ?? null, refundState: made?.state ?? null };
+}
+
+function auditEntry(
+  segments: readonly string[],
+  body: unknown,
+  value: unknown,
+): CheckoutAuditEntry {
   const [area, id, action] = segments;
   if (!area) return { action: 'checkout.configure', summary: 'Changed the checkout', metadata: {} };
+  if (area === 'event-secret') {
+    return {
+      action: 'checkout.event_secret.replace',
+      summary: 'Replaced the event secret of the checkout',
+      metadata: {},
+    };
+  }
   if (area === 'rails') {
     return {
       action: 'checkout.rail.connect',
@@ -72,12 +92,19 @@ function auditEntry(segments: readonly string[], value: unknown): CheckoutAuditE
       metadata: {},
     };
   }
+  const refund = namedRefund(body, value);
   if (action === 'refunds') {
-    const order = value as { readonly refunds?: readonly { readonly id: string }[] } | null;
     return {
       action: 'checkout.order.refund',
       summary: `Refunded the order ${id}`,
-      metadata: { orderId: id, refundId: order?.refunds?.at(-1)?.id ?? null },
+      metadata: { orderId: id, ...refund },
+    };
+  }
+  if (action === 'refund-result') {
+    return {
+      action: 'checkout.order.refund_result',
+      summary: `Decided the result of a refund of the order ${id}`,
+      metadata: { orderId: id, ...refund },
     };
   }
   return {
@@ -194,7 +221,7 @@ export function createCheckoutConsoleRoute(
       body,
     });
     if (changes) {
-      const entry = auditEntry(segments, answer.kind === 'done' ? answer.value : null);
+      const entry = auditEntry(segments, body, answer.kind === 'done' ? answer.value : null);
       await dependencies.audit.appendEvent(
         { orgId: claims.orgId, actorUserId: claims.userId },
         {
