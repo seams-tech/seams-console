@@ -376,6 +376,7 @@ test('the Auth Worker config binds its D1 and the Console, and names the wallet 
     'add_to_wallet',
     'create_wallet',
     'export_key',
+    'transaction_sign',
     'wallet_unlock',
   ]);
   // The key set of a token is only public: no secret is a variable.

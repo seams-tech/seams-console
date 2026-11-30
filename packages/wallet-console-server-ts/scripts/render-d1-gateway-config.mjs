@@ -311,6 +311,7 @@ const AUTH_WALLET_PURPOSES = Object.freeze({
   add_to_wallet: { en: 'add a way into your wallet', ja: 'ウォレットへの追加' },
   create_wallet: { en: 'create your wallet', ja: 'ウォレットの作成' },
   wallet_unlock: { en: 'unlock your wallet', ja: 'ウォレットのロック解除' },
+  transaction_sign: { en: 'approve a transaction', ja: 'トランザクションの承認' },
   export_key: { en: 'export a wallet key', ja: 'ウォレットの鍵のエクスポート' },
 });
 
