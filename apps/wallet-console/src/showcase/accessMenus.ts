@@ -4,7 +4,7 @@ import type {
   AuthMenuLinkDeviceViewModel,
   AuthMenuRecoveryViewModel,
 } from '@wallet-ui/SeamsWeb/walletIframe/host/auth-menu/domain';
-import { parseWebAuthnRpId } from '@wallet-ui/shared-ts/src/utils/domainIds';
+import { parseWebAuthnRpId } from '@wallet-ui/protocol/domainIds';
 import { showcaseAppearance } from './showcaseTheme';
 
 // A sample in the real code format: 32 Crockford Base32 characters in groups of four.

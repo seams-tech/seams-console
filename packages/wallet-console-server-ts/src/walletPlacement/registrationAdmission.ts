@@ -1,7 +1,7 @@
 import {
   parseWalletId,
   unavailableRegistrationContext,
-  type WalletRegistrationContextResult,
+  type RegistrationContextResult,
   type WalletRegistrationContextResolver,
 } from '@seams/host/cloud-host';
 import { RegistrationOfferClient } from './registrationOfferClient';
@@ -139,7 +139,7 @@ export class ConsoleRegistrationHomeAdmission implements WalletRegistrationReser
 
   async resolveContext(
     input: Parameters<WalletRegistrationContextResolver['resolve']>[0],
-  ): Promise<WalletRegistrationContextResult> {
+  ): Promise<RegistrationContextResult> {
     try {
       const result = await this.client().reserveAuthenticated(input, this.options.ingressRegion);
       if (!result.ok) return result.context;

@@ -9,7 +9,7 @@ import {
   type RouterApiProjectEnvironment,
   type RouterApiPublishableKeyAuthAdapter,
   type RouterApiPublishableKeyAuthRequest,
-  type WalletRegistrationContextResult,
+  type RegistrationContextResult,
 } from '@seams/host/cloud-host';
 import { D1WalletHomeDirectory } from './d1';
 import { RegistrationSetupAllocation, WalletHomeCatalog, WalletOwnershipKey } from './home';
@@ -112,7 +112,7 @@ export async function handleRegistrationSetupRequest(
 async function resolveRegistrationSetupContext(
   options: RegistrationSetupOptions,
   input: RouterApiPublishableKeyAuthRequest,
-): Promise<WalletRegistrationContextResult> {
+): Promise<RegistrationContextResult> {
   try {
     const authentication = await options.publishableKeyAuth.authenticate(input);
     if (!authentication.ok) return authentication;

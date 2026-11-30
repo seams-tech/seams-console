@@ -3,7 +3,7 @@ import {
   parseWalletRegistrationContextResponse,
   walletRegistrationSetupRequestDigest,
   type WalletRegistrationContextResolver,
-  type WalletRegistrationContextResult,
+  type RegistrationContextResult,
 } from '@seams/host/cloud-host';
 import { WalletExecutionAuthority } from './executionAuthority';
 import { WalletPlacementConsoleBinding } from './consoleBinding';
@@ -683,13 +683,13 @@ export class WalletHomeServiceClient
   ): Promise<
     | {
         readonly ok: false;
-        readonly context: Extract<WalletRegistrationContextResult, { ok: false }>;
+        readonly context: Extract<RegistrationContextResult, { ok: false }>;
         readonly reservation?: never;
         readonly digest?: never;
       }
     | {
         readonly ok: true;
-        readonly context: Extract<WalletRegistrationContextResult, { ok: true }>;
+        readonly context: Extract<RegistrationContextResult, { ok: true }>;
         readonly reservation: WalletHomeReservation;
         readonly digest: string;
       }
