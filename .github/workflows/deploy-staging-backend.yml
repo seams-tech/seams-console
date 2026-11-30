@@ -509,6 +509,18 @@ jobs:
       prepare_only: ${{ inputs.prepare_only }}
     secrets: inherit
 
+  deploy_auth_worker:
+    name: Deploy / staging-testnet / Auth Worker
+    needs: deploy_console
+    permissions:
+      actions: write
+      contents: read
+    uses: ./.github/workflows/deploy-auth-worker-backend.yml
+    with:
+      lane: staging-testnet
+      prepare_only: ${{ inputs.prepare_only }}
+    secrets: inherit
+
   cleanup_build_artifact:
     name: Cleanup / staging-testnet / backend build artifact
     if: always() && needs.build.result == 'success'

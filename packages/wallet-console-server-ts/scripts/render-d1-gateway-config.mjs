@@ -4,6 +4,7 @@ import path from 'node:path';
 import process from 'node:process';
 import {
   WALLET_REGIONS,
+  requireAllocatedAuthWorker,
   requireAllocatedWalletRegions,
   DEFAULT_EMAIL_OTP_CHALLENGE_RATE_LIMIT_MAX,
   DEFAULT_EMAIL_OTP_GRANT_RATE_LIMIT_MAX,
@@ -28,6 +29,8 @@ import {
 import { isDirectInvocation } from './d1-staging-config.mjs';
 
 const VALID_LANES = new Set(backendLaneIds());
+/* The Workers with one deployment for the lane, not one for each region. */
+const LANE_WORKERS = new Set(['console', 'auth-worker']);
 
 const require = createRequire(import.meta.url);
 
@@ -42,32 +45,34 @@ function main() {
   const options = parseArguments(process.argv.slice(2));
   const lane = readBackendLane(options.lane);
   const deployment = requireProvisionedGatewayDeploymentConfig(options.lane, lane.provisioning);
-  if (options.worker !== 'console') requireAllocatedWalletRegions(deployment);
+  if (!LANE_WORKERS.has(options.worker)) requireAllocatedWalletRegions(deployment);
   const config =
     options.worker === 'console'
       ? buildConsoleConfig(lane, process.cwd())
-      : options.worker === 'wallet-runtime'
-        ? buildWalletRuntimeConfig(
-            deployment,
-            options.region,
-            lane.site.origin,
-            lane.walletOrigin,
-            lane.emailOtpDelivery,
-            lane.site.docsOrigin,
-            process.cwd(),
-            lane.resources.tenantRootControlPlane.workerName,
-            walletConsoleBinding(lane),
-          )
-        : buildConfig(
-            deployment,
-            options.region,
-            lane.site.origin,
-            lane.walletOrigin,
-            lane.emailOtpDelivery,
-            lane.site.docsOrigin,
-            process.cwd(),
-            walletConsoleBinding(lane),
-          );
+      : options.worker === 'auth-worker'
+        ? buildAuthWorkerConfig(lane, deployment, process.cwd(), process.env)
+        : options.worker === 'wallet-runtime'
+          ? buildWalletRuntimeConfig(
+              deployment,
+              options.region,
+              lane.site.origin,
+              lane.walletOrigin,
+              lane.emailOtpDelivery,
+              lane.site.docsOrigin,
+              process.cwd(),
+              lane.resources.tenantRootControlPlane.workerName,
+              walletConsoleBinding(lane),
+            )
+          : buildConfig(
+              deployment,
+              options.region,
+              lane.site.origin,
+              lane.walletOrigin,
+              lane.emailOtpDelivery,
+              lane.site.docsOrigin,
+              process.cwd(),
+              walletConsoleBinding(lane),
+            );
   writePrivateJson(options.output, config);
   process.stdout.write(`${path.resolve(process.cwd(), options.output)}\n`);
 }
@@ -116,12 +121,12 @@ function parseArguments(args) {
     throw new Error('--lane must be ' + [...VALID_LANES].join(', '));
   }
   if (!output) throw new Error('--output is required');
-  if (!['gateway', 'console', 'wallet-runtime'].includes(worker)) {
-    throw new Error('--worker must be gateway, console, or wallet-runtime');
+  if (!['gateway', 'console', 'wallet-runtime', 'auth-worker'].includes(worker)) {
+    throw new Error('--worker must be gateway, console, wallet-runtime, or auth-worker');
   }
-  if (worker === 'console' ? region !== '' : !WALLET_REGIONS.includes(region)) {
+  if (LANE_WORKERS.has(worker) ? region !== '' : !WALLET_REGIONS.includes(region)) {
     throw new Error(
-      'Gateway/Runtime require --region US, WEUR, APAC, or OC; Console has no region',
+      'Gateway/Runtime require --region US, WEUR, APAC, or OC; Console and Auth Worker have no region',
     );
   }
   return { lane, output, worker, region };
@@ -298,6 +303,66 @@ function buildConsoleConfig(ownerLane, packageRoot) {
         enabled: true,
       },
     },
+    vars,
+  };
+}
+
+const AUTH_WALLET_PURPOSES = Object.freeze({
+  add_to_wallet: { en: 'add a way into your wallet', ja: 'ウォレットへの追加' },
+  create_wallet: { en: 'create your wallet', ja: 'ウォレットの作成' },
+  wallet_unlock: { en: 'unlock your wallet', ja: 'ウォレットのロック解除' },
+  export_key: { en: 'export a wallet key', ja: 'ウォレットの鍵のエクスポート' },
+});
+
+/* A name under a reserved top-level domain: no mailbox can exist there (RFC 2606, 6761). */
+const RESERVED_TEST_EMAIL_DOMAIN = /^(?:[a-z0-9-]+\.)+(?:test|example|invalid|localhost)$/u;
+
+/* The Auth Worker of a lane (Refactor 251): createAuthWorker of @seams/host with the Console's
+   email sender. Its origin is the issuer of its tokens. The account frame runs on the Wallet
+   origin, so the passkeys of an account have the Wallet's RP ID. The Gateway receives the
+   removal notices. The address of the sender is a variable of the lane's environment, and only
+   a staging lane may name a test domain, whose codes the answers carry. */
+export function buildAuthWorkerConfig(lane, deployment, packageRoot, environment) {
+  const authWorker = requireAllocatedAuthWorker(deployment);
+  const testEmailDomain = String(environment.AUTH_TEST_EMAIL_DOMAIN || '').trim();
+  if (testEmailDomain && lane.release !== 'staging') {
+    throw new Error(`${lane.id} must not set AUTH_TEST_EMAIL_DOMAIN`);
+  }
+  if (testEmailDomain && !RESERVED_TEST_EMAIL_DOMAIN.test(testEmailDomain)) {
+    throw new Error('AUTH_TEST_EMAIL_DOMAIN must be a name under a reserved top-level domain');
+  }
+  const fromAddress = String(environment.AUTH_EMAIL_FROM_ADDRESS || '').trim();
+  if (!fromAddress) throw new Error('AUTH_EMAIL_FROM_ADDRESS is required');
+  const vars = {
+    AUTH_ISSUER: authWorker.origin,
+    AUTH_APP_NAME: 'Seams',
+    AUTH_RP_ID: new URL(lane.walletOrigin).hostname,
+    AUTH_ACCOUNT_ORIGINS: lane.walletOrigin,
+    AUTH_AUDIENCES_JSON: JSON.stringify({
+      wallet: { statementFactors: ['webauthn', 'email_code'], purposes: AUTH_WALLET_PURPOSES },
+    }),
+    AUTH_REMOVAL_SUBSCRIBERS: `${lane.gatewayOrigin}/wallet/method-removal`,
+    AUTH_EMAIL_FROM_ADDRESS: fromAddress,
+    ...(testEmailDomain ? { AUTH_TEST_EMAIL_DOMAIN: testEmailDomain } : {}),
+  };
+  return {
+    name: authWorker.workerName,
+    main: path.join(packageRoot, 'src/router/cloudflare/d1AuthWorker.ts'),
+    compatibility_date: GATEWAY_WORKER_COMPATIBILITY_DATE,
+    compatibility_flags: [...GATEWAY_WORKER_COMPATIBILITY_FLAGS, 'global_fetch_strictly_public'],
+    workers_dev: false,
+    routes: withoutPublicTraffic()
+      ? []
+      : [{ pattern: new URL(authWorker.origin).hostname, custom_domain: true }],
+    d1_databases: [
+      {
+        binding: 'AUTH_DB',
+        database_name: authWorker.d1.name,
+        database_id: authWorker.d1.id,
+      },
+    ],
+    services: [walletConsoleBinding(lane)],
+    observability: { enabled: true, logs: { enabled: true } },
     vars,
   };
 }

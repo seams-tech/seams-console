@@ -274,7 +274,18 @@ export const WALLET_REGIONS = Object.freeze(['US', 'WEUR', 'APAC', 'OC']);
 
 export function parseGatewayDeploymentResources(value) {
   const resources = requireObject(value, 'resources');
-  requireExactKeys(resources, ['workerName', 'ingressRegion', 'consoleD1', 'regions'], 'resources');
+  const hasAuthWorker = Object.hasOwn(resources, 'authWorker');
+  requireExactKeys(
+    resources,
+    [
+      'workerName',
+      'ingressRegion',
+      'consoleD1',
+      'regions',
+      ...(hasAuthWorker ? ['authWorker'] : []),
+    ],
+    'resources',
+  );
   const rawRegions = requireObject(resources.regions, 'resources.regions');
   requireExactKeys(rawRegions, WALLET_REGIONS, 'resources.regions');
   const regions = {};
@@ -315,7 +326,37 @@ export function parseGatewayDeploymentResources(value) {
   );
   if (regions[ingressRegion].workerName !== workerName)
     throw new Error('Ingress worker must match its regional Gateway');
-  return { workerName, ingressRegion, consoleD1, regions };
+  if (!hasAuthWorker) return { workerName, ingressRegion, consoleD1, regions };
+  const authWorker = parseAuthWorkerResource(resources.authWorker, 'resources.authWorker');
+  if (names.has(authWorker.workerName) || names.has(authWorker.d1.name))
+    throw new Error('Auth Worker resource names must be distinct');
+  if (authWorker.d1.kind === 'allocated' && ids.has(authWorker.d1.id))
+    throw new Error('The Auth Worker D1 identity must be distinct');
+  return { workerName, ingressRegion, consoleD1, regions, authWorker };
+}
+
+/* The Auth Worker of a lane (Refactor 251): one Worker and one D1 database, at its own origin,
+   which is the issuer of its tokens. Its database stays pending until the owner creates it. */
+function parseAuthWorkerResource(value, label) {
+  const resource = requireObject(value, label);
+  requireExactKeys(resource, ['workerName', 'origin', 'd1'], label);
+  const origin = requireHttpsUrl(resource.origin, `${label}.origin`);
+  if (new URL(origin).origin !== origin) throw new Error(`${label}.origin must be an origin`);
+  return {
+    workerName: requirePattern(resource.workerName, RESOURCE_NAME_PATTERN, `${label}.workerName`),
+    origin,
+    d1: parseD1Allocation(resource.d1, `${label}.d1`),
+  };
+}
+
+/* The lane's Auth Worker, once its database exists. */
+export function requireAllocatedAuthWorker(deployment) {
+  const authWorker = deployment.resources.authWorker;
+  if (!authWorker) throw new Error(`${deployment.lane} has no Auth Worker`);
+  if (authWorker.d1.kind !== 'allocated') {
+    throw new Error(`${deployment.lane}: the Auth Worker D1 allocation is pending`);
+  }
+  return authWorker;
 }
 
 export function requireAllocatedWalletRegions(deployment) {

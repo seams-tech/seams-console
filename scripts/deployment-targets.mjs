@@ -46,6 +46,7 @@ export const BACKEND_COMPONENTS = Object.freeze([
   'wallet-runtime',
   'gateway',
   'console',
+  'auth-worker',
 ]);
 
 const CAPABILITY_NAMES = Object.freeze(['billing', 'sponsoredExecution', 'signingSessionSeal']);
@@ -547,6 +548,8 @@ export function componentSecretNames(lane, component) {
       return gatewaySecretNames(lane);
     case 'console':
       return consoleSecretNames(lane);
+    case 'auth-worker':
+      return ['AUTH_TOKEN_SIGNING_JWK', 'AUTH_EMAIL_CODE_SECRET', 'RESEND_API_KEY'];
     case 'signing-worker':
       return [
         'ROUTER_AB_ROUTER_TO_SIGNING_WORKER_ECDSA_AUTH_SECRET',

@@ -24,6 +24,8 @@ import {
   walletSettingsApplicationIsReady,
 } from '../../scripts/deploy-surface.mjs';
 import { readBackendLane, readFrontendSite } from '../../scripts/deployment-targets.mjs';
+import { parseGatewayDeploymentResources } from '../../packages/wallet-console-server-ts/scripts/gateway-deployment-config.mjs';
+import { buildAuthWorkerConfig } from '../../packages/wallet-console-server-ts/scripts/render-d1-gateway-config.mjs';
 
 type CommandResult = {
   readonly status: number | null;
@@ -299,6 +301,129 @@ test('production-mainnet plan reports the provisioned mainnet service', () => {
   expect(plan.stdout).not.toContain('Required values:');
 });
 
+test('the staging Auth Worker plan names its Worker, its origin and its pending D1', () => {
+  const plan = runCommand(
+    backendScript,
+    ['plan', '--lane', 'staging-testnet', '--component', 'auth-worker'],
+    environmentWithoutDeploymentSecrets(),
+  );
+  expect(plan.status).toBe(0);
+  expect(plan.stdout).toContain('Auth Worker: seams-auth-staging at https://staging.auth.seams.sh');
+  expect(plan.stdout).toContain('Auth D1: seams-auth-staging-sin (pending)');
+  // The deploy workflow runs only on this exact line.
+  expect(plan.stdout.split('\n')).toContain('auth-worker: D1 pending');
+  expect(plan.stdout.split('\n')).not.toContain('auth-worker: ready');
+  const production = runCommand(
+    backendScript,
+    ['plan', '--lane', 'production-mainnet', '--component', 'auth-worker'],
+    environmentWithoutDeploymentSecrets(),
+  );
+  expect(production.stdout.split('\n')).toContain('auth-worker: not configured');
+});
+
+const ALLOCATED_AUTH_WORKER = {
+  workerName: 'seams-auth-staging',
+  origin: 'https://staging.auth.seams.sh',
+  d1: {
+    kind: 'allocated',
+    name: 'seams-auth-staging-sin',
+    id: '0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d',
+  },
+};
+
+function laneWithAllocatedAuthWorker(laneId: string) {
+  const lane = readBackendLane(laneId);
+  const deployment = lane.provisioning.gatewayDeploymentConfig;
+  return {
+    lane,
+    deployment: {
+      ...deployment,
+      resources: { ...deployment.resources, authWorker: ALLOCATED_AUTH_WORKER },
+    },
+  };
+}
+
+test('the Auth Worker config binds its D1 and the Console, and names the wallet audience', () => {
+  const { lane, deployment } = laneWithAllocatedAuthWorker('staging-testnet');
+  const config = buildAuthWorkerConfig(lane, deployment, '/console', {
+    AUTH_EMAIL_FROM_ADDRESS: 'accounts@staging.seams.sh',
+    AUTH_TEST_EMAIL_DOMAIN: 'staging-accounts.test',
+  });
+  expect(config.name).toBe('seams-auth-staging');
+  expect(config.main).toBe('/console/src/router/cloudflare/d1AuthWorker.ts');
+  expect(config.routes).toEqual([{ pattern: 'staging.auth.seams.sh', custom_domain: true }]);
+  expect(config.d1_databases).toEqual([
+    {
+      binding: 'AUTH_DB',
+      database_name: 'seams-auth-staging-sin',
+      database_id: ALLOCATED_AUTH_WORKER.d1.id,
+    },
+  ]);
+  expect(config.services).toEqual([
+    expect.objectContaining({ binding: 'WALLET_CONSOLE', service: lane.console.workerName }),
+  ]);
+  expect(config.vars).toMatchObject({
+    AUTH_ISSUER: 'https://staging.auth.seams.sh',
+    AUTH_RP_ID: 'staging.sign.seams.sh',
+    AUTH_ACCOUNT_ORIGINS: 'https://staging.sign.seams.sh',
+    AUTH_REMOVAL_SUBSCRIBERS: 'https://staging.api.seams.sh/wallet/method-removal',
+    AUTH_EMAIL_FROM_ADDRESS: 'accounts@staging.seams.sh',
+    AUTH_TEST_EMAIL_DOMAIN: 'staging-accounts.test',
+  });
+  const audiences = JSON.parse(config.vars.AUTH_AUDIENCES_JSON);
+  expect(audiences.wallet.statementFactors).toEqual(['webauthn', 'email_code']);
+  expect(Object.keys(audiences.wallet.purposes).sort()).toEqual([
+    'add_to_wallet',
+    'create_wallet',
+    'export_key',
+    'wallet_unlock',
+  ]);
+  // The key set of a token is only public: no secret is a variable.
+  expect(JSON.stringify(config.vars)).not.toMatch(/AUTH_TOKEN_SIGNING_JWK|AUTH_EMAIL_CODE_SECRET/u);
+});
+
+test('the Auth Worker config refuses a test domain on production, an unreserved one, and no sender', () => {
+  const staging = laneWithAllocatedAuthWorker('staging-testnet');
+  const production = laneWithAllocatedAuthWorker('production-mainnet');
+  const from = { AUTH_EMAIL_FROM_ADDRESS: 'accounts@seams.sh' };
+  expect(() =>
+    buildAuthWorkerConfig(production.lane, production.deployment, '/console', {
+      ...from,
+      AUTH_TEST_EMAIL_DOMAIN: 'accounts.test',
+    }),
+  ).toThrow('production-mainnet must not set AUTH_TEST_EMAIL_DOMAIN');
+  expect(() =>
+    buildAuthWorkerConfig(staging.lane, staging.deployment, '/console', {
+      ...from,
+      AUTH_TEST_EMAIL_DOMAIN: 'example.com',
+    }),
+  ).toThrow('reserved top-level domain');
+  expect(() => buildAuthWorkerConfig(staging.lane, staging.deployment, '/console', {})).toThrow(
+    'AUTH_EMAIL_FROM_ADDRESS is required',
+  );
+  // A pending D1 deploys nothing.
+  const pending = readBackendLane('staging-testnet');
+  expect(() =>
+    buildAuthWorkerConfig(pending, pending.provisioning.gatewayDeploymentConfig, '/console', from),
+  ).toThrow('the Auth Worker D1 allocation is pending');
+});
+
+test('a lane names its Auth Worker once, at an origin, with its own D1', () => {
+  const resources =
+    readBackendLane('staging-testnet').provisioning.gatewayDeploymentConfig.resources;
+  const withAuthWorker = (authWorker: unknown) =>
+    parseGatewayDeploymentResources({ ...resources, authWorker });
+  expect(withAuthWorker(ALLOCATED_AUTH_WORKER).authWorker).toEqual(ALLOCATED_AUTH_WORKER);
+  expect(() =>
+    withAuthWorker({ ...ALLOCATED_AUTH_WORKER, origin: 'https://staging.auth.seams.sh/path' }),
+  ).toThrow('must be an origin');
+  expect(() =>
+    withAuthWorker({ ...ALLOCATED_AUTH_WORKER, d1: { ...resources.consoleD1, kind: 'allocated' } }),
+  ).toThrow(/distinct/u);
+  const { authWorker: _authWorker, ...withoutAuthWorker } = resources;
+  expect(parseGatewayDeploymentResources(withoutAuthWorker)).not.toHaveProperty('authWorker');
+});
+
 test('frontend plan runs without deployment secrets', () => {
   const result = runCommand(
     frontendScript,
@@ -395,7 +520,7 @@ test('backend commands reject missing, unknown, and misplaced arguments', () => 
   );
   expectFailure(
     runCommand(backendScript, ['plan', '--lane', 'staging-testnet', '--component', 'gateway']),
-    /--component must be console or wallet-system/u,
+    /--component must be console, wallet-system or auth-worker/u,
   );
   expectFailure(
     runCommand(backendScript, ['preflight', '--lane', 'staging-testnet']),

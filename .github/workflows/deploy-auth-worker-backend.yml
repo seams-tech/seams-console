@@ -1,0 +1,172 @@
+name: Deploy / Auth Worker backend
+
+# The Auth Worker of a lane (Refactor 251): one Worker and its D1 database, after the Console
+# that it binds. Nothing runs until the lane names an Auth Worker whose D1 database exists; the
+# plan of the lane says so. Its secrets and variables are in the Console environment of the lane.
+
+on:
+  workflow_call:
+    inputs:
+      lane:
+        description: Backend deployment lane
+        required: true
+        type: string
+      prepare_only:
+        description: Deploy without a public route
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  actions: write
+  contents: read
+
+concurrency:
+  group: deployment-auth-worker-${{ inputs.lane }}
+  cancel-in-progress: false
+
+env:
+  AUTH_WORKER_BUILD_ARTIFACT_NAME: auth-worker-build-${{ inputs.lane }}-${{ github.run_id }}-${{ github.run_attempt }}
+  DEPLOY_LANE: ${{ inputs.lane }}
+  DEPLOY_SHA: ${{ github.sha }}
+  SEAMS_DEPLOY_WITHOUT_PUBLIC_TRAFFIC: ${{ inputs.prepare_only && 'true' || 'false' }}
+
+jobs:
+  configure:
+    name: Configure / Auth Worker / ${{ inputs.lane }}
+    runs-on: ubuntu-latest
+    outputs:
+      environment: ${{ steps.target.outputs.environment }}
+      ready: ${{ steps.plan.outputs.ready }}
+    steps:
+      - name: Checkout workflow revision
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+      - id: target
+        name: Resolve deployment environment
+        env:
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          case "$DEPLOY_LANE" in
+            staging-testnet)
+              test "$REF_NAME" = dev
+              echo "environment=staging-console" >> "$GITHUB_OUTPUT"
+              ;;
+            *)
+              echo "Lane $DEPLOY_LANE has no Auth Worker deployment" >&2
+              exit 1
+              ;;
+          esac
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v5
+      - name: Setup Node
+        uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: pnpm
+      - name: Install exact dependencies
+        run: pnpm install --frozen-lockfile
+      - id: plan
+        name: Read the Auth Worker of the lane
+        run: |
+          plan="$(pnpm --silent deploy:backend plan --lane "$DEPLOY_LANE" --component auth-worker)"
+          printf '%s\n' "$plan"
+          if printf '%s\n' "$plan" | grep -qx 'auth-worker: ready'; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  build:
+    name: Build / Auth Worker / ${{ inputs.lane }}
+    needs: configure
+    if: needs.configure.outputs.ready == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      build_artifact_id: ${{ steps.build_artifact.outputs.artifact-id }}
+    steps:
+      - name: Checkout workflow revision
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v5
+      - name: Setup Node
+        uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: pnpm
+      - name: Install exact dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Build Auth Worker artifact
+        run: pnpm deploy:backend build --lane "$DEPLOY_LANE" --component auth-worker
+      - name: Check Auth Worker build entry
+        run: test -s .release-artifacts/auth-worker/payload/d1AuthWorker.js
+      - name: Upload Auth Worker build
+        id: build_artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ env.AUTH_WORKER_BUILD_ARTIFACT_NAME }}
+          path: .release-artifacts/auth-worker
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1
+
+  deploy:
+    name: Deploy / Auth Worker / ${{ inputs.lane }}
+    needs: [configure, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    environment:
+      name: ${{ needs.configure.outputs.environment }}
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      AUTH_TOKEN_SIGNING_JWK: ${{ secrets.AUTH_TOKEN_SIGNING_JWK }}
+      AUTH_EMAIL_CODE_SECRET: ${{ secrets.AUTH_EMAIL_CODE_SECRET }}
+      RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+      AUTH_EMAIL_FROM_ADDRESS: ${{ vars.AUTH_EMAIL_FROM_ADDRESS }}
+      AUTH_TEST_EMAIL_DOMAIN: ${{ vars.AUTH_TEST_EMAIL_DOMAIN }}
+    steps:
+      - name: Checkout workflow revision
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v5
+      - name: Setup Node
+        uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: pnpm
+      - name: Install deployment dependencies
+        run: pnpm install --frozen-lockfile --filter @seams-internal/console-server... --filter @seams-internal/wallet-console-server...
+      - name: Download Auth Worker build
+        uses: actions/download-artifact@v8
+        with:
+          name: ${{ env.AUTH_WORKER_BUILD_ARTIFACT_NAME }}
+          path: .release-artifacts/auth-worker
+      - name: Preflight Auth Worker
+        run: pnpm deploy:backend preflight --lane "$DEPLOY_LANE" --component auth-worker
+      - name: Apply Auth Worker D1 migrations
+        run: pnpm deploy:backend migrate --lane "$DEPLOY_LANE" --component auth-worker
+      - name: Deploy Auth Worker
+        run: pnpm deploy:backend deploy --lane "$DEPLOY_LANE" --component auth-worker
+      - name: Smoke Auth Worker
+        # A prepare-only deploy has no public route, so the issuer origin does not serve it.
+        if: ${{ !inputs.prepare_only }}
+        run: pnpm deploy:backend smoke --lane "$DEPLOY_LANE" --component auth-worker
+
+  cleanup_build_artifact:
+    name: Cleanup / Auth Worker / ${{ inputs.lane }}
+    if: always() && needs.build.result == 'success'
+    needs: [build, deploy]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Delete ephemeral Auth Worker build artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD_ARTIFACT_ID: ${{ needs.build.outputs.build_artifact_id }}
+        run: gh api --method DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$BUILD_ARTIFACT_ID"

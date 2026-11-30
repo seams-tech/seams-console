@@ -24,6 +24,7 @@ import {
 } from './deployment-smoke.mjs';
 import {
   WALLET_REGIONS,
+  requireAllocatedAuthWorker,
   requireAllocatedWalletRegions,
   GATEWAY_WORKER_COMPATIBILITY_DATE,
   GATEWAY_WORKER_COMPATIBILITY_FLAGS,
@@ -79,6 +80,14 @@ const CONSOLE_BUNDLE = path.join(
   'd1ConsoleStagingWorker.js',
 );
 const WALLET_RUNTIME_BUILD_CONFIG = path.join(GATEWAY_GENERATED_ROOT, 'wallet-runtime-build.jsonc');
+const AUTH_WORKER_BUILD_CONFIG = path.join(GATEWAY_GENERATED_ROOT, 'auth-worker-build.jsonc');
+const AUTH_WORKER_BUNDLE = path.join(
+  REPOSITORY_ROOT,
+  '.release-artifacts',
+  'auth-worker',
+  'payload',
+  'd1AuthWorker.js',
+);
 const WALLET_RUNTIME_BUNDLE = path.join(
   REPOSITORY_ROOT,
   '.release-artifacts',
@@ -243,8 +252,8 @@ function parseArguments(args) {
       throw new Error(`unknown component: ${options.component}`);
     }
   } else if (['plan', 'build', 'migrate', 'smoke'].includes(operation)) {
-    if (!['console', 'wallet-system'].includes(options.component)) {
-      throw new Error(`--component must be console or wallet-system for ${operation}`);
+    if (!['console', 'wallet-system', 'auth-worker'].includes(options.component)) {
+      throw new Error(`--component must be console, wallet-system or auth-worker for ${operation}`);
     }
   } else if (options.component) {
     throw new Error('--component is not allowed for this operation');
@@ -311,6 +320,10 @@ function printPlan(lane, component) {
     );
     return;
   }
+  if (component === 'auth-worker') {
+    process.stdout.write(`${[...header, ...authWorkerPlanLines(lane)].join('\n')}\n`);
+    return;
+  }
   const signerD1Names = signerDatabaseNamesForProvisioning(lane.provisioning);
   const lines = [
     ...header,
@@ -333,6 +346,20 @@ function printPlan(lane, component) {
     '  8. smoke Gateway, Wallet runtime, and Router A/B endpoints',
   ];
   process.stdout.write(`${lines.join('\n')}\n`);
+}
+
+/* `auth-worker: ready` once the lane names an Auth Worker whose D1 exists. The workflows read it. */
+function authWorkerPlanLines(lane) {
+  const authWorker =
+    lane.provisioning.kind === 'provisioned'
+      ? lane.provisioning.gatewayDeploymentConfig.resources.authWorker
+      : undefined;
+  if (!authWorker) return ['auth-worker: not configured'];
+  return [
+    `Auth Worker: ${authWorker.workerName} at ${authWorker.origin}`,
+    `Auth D1: ${authWorker.d1.name} (${authWorker.d1.kind})`,
+    authWorker.d1.kind === 'allocated' ? 'auth-worker: ready' : 'auth-worker: D1 pending',
+  ];
 }
 
 function provisioningPlanLines(lane) {
@@ -384,36 +411,47 @@ function buildBackend(lane, component) {
     buildConsoleArtifact(lane);
     return;
   }
+  if (component === 'auth-worker') {
+    writeWorkerBuildConfig(
+      AUTH_WORKER_BUILD_CONFIG,
+      `seams-sdk-d1-auth-worker-build-${lane.id}`,
+      'd1AuthWorker.ts',
+    );
+    bundleWorker(AUTH_WORKER_BUILD_CONFIG, AUTH_WORKER_BUNDLE, 'Auth Worker build entry');
+    return;
+  }
   buildWalletSystemArtifacts(lane);
 }
 
 function buildConsoleArtifact(lane) {
-  writeConsoleBuildConfig(lane.id);
-  fs.mkdirSync(path.dirname(CONSOLE_BUNDLE), { recursive: true });
-  runCommand(
-    'pnpm',
-    [
-      'exec',
-      'wrangler',
-      'deploy',
-      '--dry-run',
-      '--config',
-      CONSOLE_BUILD_CONFIG,
-      '--outdir',
-      path.dirname(CONSOLE_BUNDLE),
-      '--metafile',
-      path.join(path.dirname(CONSOLE_BUNDLE), 'worker-meta.json'),
-    ],
-    { cwd: GATEWAY_ROOT },
+  writeWorkerBuildConfig(
+    CONSOLE_BUILD_CONFIG,
+    `seams-sdk-d1-console-build-${lane.id}`,
+    'd1ConsoleStagingWorker.ts',
   );
-  assertFile(CONSOLE_BUNDLE, 'Console build entry');
+  bundleWorker(CONSOLE_BUILD_CONFIG, CONSOLE_BUNDLE, 'Console build entry');
 }
 
 function buildWalletSystemArtifacts(lane) {
-  stageRouterRuntimeArtifact(lane);
+  stageRouterRuntimeArtifact();
   runCommand('pnpm', ['-C', 'packages/wallet-console-server-ts', 'run', 'd1:local:ensure-wasm']);
-  writeGatewayBuildConfig(lane.id);
-  fs.mkdirSync(path.dirname(GATEWAY_BUNDLE), { recursive: true });
+  writeWorkerBuildConfig(
+    GATEWAY_BUILD_CONFIG,
+    `seams-sdk-d1-gateway-build-${lane.id}`,
+    'd1GatewayWorker.ts',
+  );
+  bundleWorker(GATEWAY_BUILD_CONFIG, GATEWAY_BUNDLE, 'Gateway build entry');
+  writeWorkerBuildConfig(
+    WALLET_RUNTIME_BUILD_CONFIG,
+    `seams-sdk-d1-wallet-runtime-build-${lane.id}`,
+    'd1WalletRuntimeWorker.ts',
+  );
+  bundleWorker(WALLET_RUNTIME_BUILD_CONFIG, WALLET_RUNTIME_BUNDLE, 'Wallet Runtime build entry');
+}
+
+/* Bundles one Worker of the Console package into a release artifact, with no upload. */
+function bundleWorker(configPath, bundle, label) {
+  fs.mkdirSync(path.dirname(bundle), { recursive: true });
   runCommand(
     'pnpm',
     [
@@ -422,34 +460,15 @@ function buildWalletSystemArtifacts(lane) {
       'deploy',
       '--dry-run',
       '--config',
-      GATEWAY_BUILD_CONFIG,
+      configPath,
       '--outdir',
-      path.dirname(GATEWAY_BUNDLE),
+      path.dirname(bundle),
       '--metafile',
-      path.join(path.dirname(GATEWAY_BUNDLE), 'worker-meta.json'),
+      path.join(path.dirname(bundle), 'worker-meta.json'),
     ],
     { cwd: GATEWAY_ROOT },
   );
-  assertFile(GATEWAY_BUNDLE, 'Gateway build entry');
-  writeWalletRuntimeBuildConfig(lane.id);
-  fs.mkdirSync(path.dirname(WALLET_RUNTIME_BUNDLE), { recursive: true });
-  runCommand(
-    'pnpm',
-    [
-      'exec',
-      'wrangler',
-      'deploy',
-      '--dry-run',
-      '--config',
-      WALLET_RUNTIME_BUILD_CONFIG,
-      '--outdir',
-      path.dirname(WALLET_RUNTIME_BUNDLE),
-      '--metafile',
-      path.join(path.dirname(WALLET_RUNTIME_BUNDLE), 'worker-meta.json'),
-    ],
-    { cwd: GATEWAY_ROOT },
-  );
-  assertFile(WALLET_RUNTIME_BUNDLE, 'Wallet Runtime build entry');
+  assertFile(bundle, label);
 }
 
 function isRouterRuntimeRoot(directory) {
@@ -465,7 +484,7 @@ function resolveRouterRuntimeRoot() {
   return PACKAGED_ROUTER_ROOT;
 }
 
-function stageRouterRuntimeArtifact(lane) {
+function stageRouterRuntimeArtifact() {
   if (!isRouterRuntimeRoot(PACKAGED_ROUTER_ROOT)) {
     throw new Error(
       `@seams/host is missing its packaged Cloudflare runtime at ${PACKAGED_ROUTER_ROOT}`,
@@ -479,56 +498,25 @@ function routerConfigPath(resource) {
   return path.join(ROUTER_ROOT, path.basename(resource.configPath));
 }
 
-function writeGatewayBuildConfig(laneId) {
+/* The build config of a Worker entry under `src/router/cloudflare` of the Console package. */
+function writeWorkerBuildConfig(configPath, name, entry) {
   const config = {
-    name: `seams-sdk-d1-gateway-build-${laneId}`,
+    name,
     main: path.join(
       REPOSITORY_ROOT,
-      'packages/wallet-console-server-ts/src/router/cloudflare/d1GatewayWorker.ts',
+      'packages/wallet-console-server-ts/src/router/cloudflare',
+      entry,
     ),
     compatibility_date: GATEWAY_WORKER_COMPATIBILITY_DATE,
     compatibility_flags: GATEWAY_WORKER_COMPATIBILITY_FLAGS,
   };
-  fs.mkdirSync(path.dirname(GATEWAY_BUILD_CONFIG), { recursive: true });
-  fs.writeFileSync(GATEWAY_BUILD_CONFIG, `${JSON.stringify(config, null, 2)}\n`, {
-    mode: 0o600,
-  });
-}
-
-function writeConsoleBuildConfig(laneId) {
-  const config = {
-    name: `seams-sdk-d1-console-build-${laneId}`,
-    main: path.join(
-      REPOSITORY_ROOT,
-      'packages/wallet-console-server-ts/src/router/cloudflare/d1ConsoleStagingWorker.ts',
-    ),
-    compatibility_date: GATEWAY_WORKER_COMPATIBILITY_DATE,
-    compatibility_flags: GATEWAY_WORKER_COMPATIBILITY_FLAGS,
-  };
-  fs.mkdirSync(path.dirname(CONSOLE_BUILD_CONFIG), { recursive: true });
-  fs.writeFileSync(CONSOLE_BUILD_CONFIG, `${JSON.stringify(config, null, 2)}\n`, {
-    mode: 0o600,
-  });
-}
-
-function writeWalletRuntimeBuildConfig(laneId) {
-  const config = {
-    name: `seams-sdk-d1-wallet-runtime-build-${laneId}`,
-    main: path.join(
-      REPOSITORY_ROOT,
-      'packages/wallet-console-server-ts/src/router/cloudflare/d1WalletRuntimeWorker.ts',
-    ),
-    compatibility_date: GATEWAY_WORKER_COMPATIBILITY_DATE,
-    compatibility_flags: GATEWAY_WORKER_COMPATIBILITY_FLAGS,
-  };
-  fs.mkdirSync(path.dirname(WALLET_RUNTIME_BUILD_CONFIG), { recursive: true });
-  fs.writeFileSync(WALLET_RUNTIME_BUILD_CONFIG, `${JSON.stringify(config, null, 2)}\n`, {
-    mode: 0o600,
-  });
+  fs.mkdirSync(path.dirname(configPath), { recursive: true });
+  fs.writeFileSync(configPath, `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 });
 }
 
 function preflightBackend(lane, component, environment = process.env) {
   assertLaneResourceBindings(lane, component);
+  if (component === 'auth-worker') requireAllocatedAuthWorker(requireProvisionedLane(lane));
   if (component === 'gateway' || component === 'wallet-runtime') {
     requireAllocatedWalletRegions(requireProvisionedLane(lane));
   }
@@ -639,7 +627,7 @@ function assertExternalManagedBackupProvider(lane, component, environment) {
 }
 
 function assertLaneResourceBindings(lane, component) {
-  if (component === 'gateway' || component === 'console' || component === 'wallet-runtime') return;
+  if (['gateway', 'console', 'wallet-runtime', 'auth-worker'].includes(component)) return;
   const resourceKey = {
     'signing-worker': 'signingWorker',
     'deriver-a': 'deriverA',
@@ -884,6 +872,8 @@ function componentRuntimeRequirements(lane, component) {
       return lane.id === 'production-mainnet' || lane.id === 'staging-testnet'
         ? ['TENANT_ROOT_RECOVERY_CERTIFICATES_JSON']
         : [];
+    case 'auth-worker':
+      return ['AUTH_EMAIL_FROM_ADDRESS'];
     case 'gateway':
     case 'wallet-runtime':
       return GATEWAY_ROUTER_AB_PUBLIC_ENVIRONMENT_NAMES;
@@ -940,6 +930,18 @@ function signerDatabaseName(resource) {
 function migrateBackend(lane, component) {
   if (component === 'console') {
     migrateRegionalBackend(lane, component, null);
+    return;
+  }
+  if (component === 'auth-worker') {
+    requireEnvironmentValues(['CLOUDFLARE_API_TOKEN', 'CLOUDFLARE_ACCOUNT_ID']);
+    const config = authWorkerConfigPath(lane.id);
+    renderAuthWorkerConfig(lane.id, config);
+    applyBackendMigration({
+      database: 'AUTH_DB',
+      config,
+      directory: path.join(WALLET_SERVER_ROOT, walletServerMigration('auth').directory),
+      expectedFingerprint: walletServerMigration('auth').fingerprint,
+    });
     return;
   }
   requireAllocatedWalletRegions(requireProvisionedLane(lane));
@@ -1029,6 +1031,9 @@ async function deployBackend(lane, component) {
       return;
     case 'console':
       deployConsole(lane);
+      return;
+    case 'auth-worker':
+      deployAuthWorker(lane);
       return;
     default:
       throw new Error(`Unsupported backend component: ${component}`);
@@ -1127,6 +1132,7 @@ export function validateDeploymentKeyPairs(lane, component, environment = proces
     case 'router':
     case 'console':
     case 'wallet-runtime':
+    case 'auth-worker':
       return;
     default:
       throw new Error(`Unsupported backend component: ${component}`);
@@ -1539,6 +1545,49 @@ function deployConsole(lane) {
   );
 }
 
+function authWorkerConfigPath(laneId) {
+  return path.join(GATEWAY_GENERATED_ROOT, `auth-worker.${laneId}.jsonc`);
+}
+
+function renderAuthWorkerConfig(laneId, outputPath) {
+  runCommand(
+    'node',
+    [
+      RENDER_WALLET_SYSTEM_CONFIG,
+      '--lane',
+      laneId,
+      '--worker',
+      'auth-worker',
+      '--output',
+      outputPath,
+    ],
+    { cwd: GATEWAY_ROOT },
+  );
+}
+
+/* The Auth Worker after the Console that it binds; its secrets come from the lane's environment. */
+function deployAuthWorker(lane) {
+  const config = authWorkerConfigPath(lane.id);
+  renderAuthWorkerConfig(lane.id, config);
+  assertFile(AUTH_WORKER_BUNDLE, 'Auth Worker build entry');
+  deployWorkerWithSecrets(
+    lane,
+    'auth-worker',
+    [
+      'exec',
+      'wrangler',
+      'deploy',
+      AUTH_WORKER_BUNDLE,
+      '--no-bundle',
+      '--config',
+      config,
+      '--message',
+      process.env.DEPLOY_SHA || `runtime-${lane.id}`,
+    ],
+    GATEWAY_ROOT,
+  );
+}
+
 function deployWalletRuntime(lane) {
   requireAllocatedWalletRegions(requireProvisionedLane(lane));
   for (const region of WALLET_REGIONS) deployRegionalWalletRuntime(lane, region);
@@ -1883,7 +1932,7 @@ function walletServerMigration(name) {
   return migration;
 }
 
-function deployWorkerWithSecrets(lane, component, args) {
+function deployWorkerWithSecrets(lane, component, args, cwd = ROUTER_ROOT) {
   const secrets = {};
   for (const name of componentSecretNames(lane, component)) {
     secrets[name] = requireEnvironmentValue(name);
@@ -1892,7 +1941,7 @@ function deployWorkerWithSecrets(lane, component, args) {
   const secretsPath = path.join(directory, 'secrets.json');
   try {
     fs.writeFileSync(secretsPath, `${JSON.stringify(secrets)}\n`, { mode: 0o600 });
-    runCommand('pnpm', [...args, '--secrets-file', secretsPath], { cwd: ROUTER_ROOT });
+    runCommand('pnpm', [...args, '--secrets-file', secretsPath], { cwd });
   } finally {
     fs.rmSync(directory, { recursive: true, force: true });
   }
@@ -1901,7 +1950,14 @@ function deployWorkerWithSecrets(lane, component, args) {
 async function smokeBackend(lane, component) {
   const checks = [];
   const consoleOrigin = lane.console.origin;
-  if (component === 'wallet-system') {
+  if (component === 'auth-worker') {
+    const { origin } = requireAllocatedAuthWorker(requireProvisionedLane(lane));
+    checks.push({
+      name: 'Auth Worker JWKS',
+      url: new URL('/.well-known/jwks.json', origin).toString(),
+      isReady: isAuthWorkerKeySet,
+    });
+  } else if (component === 'wallet-system') {
     for (const requestPath of BACKEND_SMOKE_PATHS) {
       checks.push({
         name: requestPath,
@@ -1935,6 +1991,14 @@ async function smokeBackend(lane, component) {
       `backend smoke failed for ${lane.id}: ${failed.map(formatFailedCheck).join(', ')}`,
     );
   }
+}
+
+/* The key set answers at least one public key, and no private part of one. */
+async function isAuthWorkerKeySet(response) {
+  if (response.status !== 200) return false;
+  const body = await response.json().catch(() => null);
+  const keys = body?.keys;
+  return Array.isArray(keys) && keys.length > 0 && keys.every((key) => key && !('d' in key));
 }
 
 function isDashboardConsoleCorsPreflight(dashboardOrigin, response) {
