@@ -76,6 +76,14 @@
   font-size: var(--dashboard-text-body);
 }
 
+/* The title of a form inside a section, such as the record of a refund made at the provider. */
+.checkout-form-title {
+  margin: 0;
+  color: var(--dashboard-ink);
+  font-size: var(--dashboard-text-compact);
+  font-weight: 500;
+}
+
 .checkout-card > section {
   display: grid;
   gap: 12px;

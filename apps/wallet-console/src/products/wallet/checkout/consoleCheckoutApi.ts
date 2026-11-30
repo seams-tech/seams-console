@@ -94,6 +94,8 @@ export type CheckoutOrderDetail = {
   readonly unexpectedPayments: readonly CheckoutUnexpectedPayment[];
   readonly refundsToDecide: readonly string[];
   readonly reviewVersion: number;
+  /** Only the provider can refund this payment, in its dashboard. The member records each one. */
+  readonly refundAtProvider: boolean;
 };
 
 export type CheckoutConfig = {
@@ -381,7 +383,13 @@ export async function readCheckoutOrder(
       decodeText(reference, 'refund reference'),
     ),
     reviewVersion: decodeConsoleMinorAmount(answer.reviewVersion, 'review version'),
+    refundAtProvider: decodeFlag(answer.refundAtProvider, 'refund at the provider'),
   };
+}
+
+function decodeFlag(raw: unknown, field: string): boolean {
+  if (typeof raw !== 'boolean') throw new ConsoleDecodeError(field, raw);
+  return raw;
 }
 
 /** A repeat with the same reference and amount is the same refund. */
@@ -391,6 +399,18 @@ export function refundCheckoutOrder(
   refund: { readonly reference: string; readonly amount: number },
 ): Promise<CheckoutOrder> {
   return changeOrder(scope, `${orderPath(orderId)}/refunds`, refund);
+}
+
+/**
+ * Records a refund that the member made in the provider's dashboard. The provider's refund ID
+ * names it, so a repeat with the same ID and amount is the same record.
+ */
+export function recordCheckoutProviderRefund(
+  scope: WalletRequestScope,
+  orderId: string,
+  record: { readonly providerRefundId: string; readonly amount: number },
+): Promise<CheckoutOrder> {
+  return changeOrder(scope, `${orderPath(orderId)}/provider-refunds`, record);
 }
 
 export function decideCheckoutRefund(
@@ -416,15 +436,18 @@ export function endCheckoutReview(
  * of another member. Returns the saved settings with their version, and the event secret when
  * this save made the checkout. The secret is not given again.
  */
+/** The settings that a save made. The event secret comes only with the first save. */
+export type SavedCheckoutConfig = {
+  readonly config: CheckoutConfig;
+  readonly configVersion: number;
+  readonly eventSecret: string | null;
+};
+
 export async function saveCheckoutConfig(
   scope: WalletRequestScope,
   read: number,
   config: CheckoutConfig,
-): Promise<{
-  readonly config: CheckoutConfig;
-  readonly configVersion: number;
-  readonly eventSecret: string | null;
-}> {
+): Promise<SavedCheckoutConfig> {
   const body = { ...config, configVersion: read };
   const answer = decodeRow(await change(scope, 'PUT', '', body), 'checkout');
   const { eventSecret } = answer;

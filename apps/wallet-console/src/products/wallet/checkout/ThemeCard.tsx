@@ -1,15 +1,9 @@
 import React from 'react';
 import { t } from '@core/i18n';
 import { formatMoney, methodLabel, sortMethods } from './checkoutPresentation';
-import {
-  saveCheckoutConfig,
-  type CheckoutConfig,
-  type CheckoutSettings,
-  type CheckoutTheme,
-} from './consoleCheckoutApi';
-import { useWalletRequestScope } from '../consoleWalletHttp';
+import type { CheckoutConfig, CheckoutSettings, CheckoutTheme } from './consoleCheckoutApi';
 import { SaveActions, saveFailedText, type SaveState } from './SettingsSave';
-import { settingsFormOf, useSettingsForm } from './settingsForm';
+import { settingsFormOf, useSettingsForm, type SettingsSaves } from './settingsForm';
 
 /** The frame's own look, from `packages/checkout/src/frame/styles.ts` of `seams-wallet`. */
 const SEAMS_LOOK = { accent: '#1f2937', radius: 10, buttonHeight: 48 } as const;
@@ -116,13 +110,10 @@ function ThemePreview(props: {
 export function ThemeCard(props: {
   readonly settings: CheckoutSettings;
   readonly canManage: boolean;
-  /** The versions that the saves of this page made. */
-  readonly savedHere: ReadonlySet<number>;
-  readonly onSaved: (version: number) => Promise<void>;
+  readonly saves: SettingsSaves;
 }): React.JSX.Element {
-  const { settings, canManage, savedHere, onSaved } = props;
-  const scope = useWalletRequestScope();
-  const [form, setForm] = useSettingsForm(settings, themeDraftOf, savedHere);
+  const { settings, canManage, saves } = props;
+  const [form, setForm] = useSettingsForm(settings, themeDraftOf, saves.savedHere);
   const { draft } = form;
   const [accentError, setAccentError] = React.useState('');
   const [save, setSave] = React.useState<SaveState>({ kind: 'idle' });
@@ -156,10 +147,9 @@ export function ThemeCard(props: {
       const theme = themeOf(draft);
       // The fields that this card does not show stay as they are.
       const config = Object.keys(theme).length > 0 ? { ...others, theme } : others;
-      const saved = await saveCheckoutConfig(scope, form.version, config);
+      const saved = await saves.save(form.version, config);
       setForm(settingsFormOf(saved.config, saved.configVersion, themeDraftOf));
       setSave({ kind: 'saved' });
-      await onSaved(saved.configVersion);
     } catch (failure: unknown) {
       setSave({ kind: 'failed', message: saveFailedText(failure, false) });
     }
@@ -268,7 +258,7 @@ export function ThemeCard(props: {
           <ThemePreview draft={draft} methods={routed.length > 0 ? routed : ['card']} />
         </div>
       </section>
-      <SaveActions save={save} canManage={canManage}>
+      <SaveActions save={save} canManage={canManage} busy={saves.busy}>
         <button
           type="button"
           className="dashboard-pagination-button dashboard-pagination-button--secondary"

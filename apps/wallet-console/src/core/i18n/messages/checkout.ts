@@ -153,6 +153,33 @@ export const checkoutMessages = {
     ja: 'この注文には同じ名前の返金がすでにあります。',
   },
   checkoutRefundDone: { en: 'The refund is complete.', ja: '返金が完了しました。' },
+  checkoutProviderRefundNotice: {
+    en: '{rail} cannot refund this payment through the checkout. Refund it in the dashboard of {rail}, then record it here, so that the order and your server know.',
+    ja: '{rail} では、このお支払いをチェックアウトから返金できません。{rail} の管理画面で返金してから、ここに記録してください。注文とお客様のサーバーに反映されます。',
+  },
+  checkoutProviderRefundTitle: {
+    en: 'Record a refund made at {rail}',
+    ja: '{rail} で行った返金を記録',
+  },
+  checkoutProviderRefundId: { en: '{rail} refund ID', ja: '{rail} の返金 ID' },
+  checkoutProviderRefundIdHint: {
+    en: 'The ID makes a second record of the same refund the same record.',
+    ja: 'ID が同じ記録は、同じ返金の記録として扱います。',
+  },
+  checkoutProviderRefundIdMissing: {
+    en: 'Enter the refund ID from the dashboard of the provider.',
+    ja: '決済事業者の管理画面にある返金 ID を入力してください。',
+  },
+  checkoutProviderRefundIdUsed: {
+    en: 'This order already has a record of this refund ID.',
+    ja: 'この注文には、この返金 ID の記録がすでにあります。',
+  },
+  checkoutProviderRefundSubmit: { en: 'Record with passkey', ja: 'パスキーで記録' },
+  checkoutProviderRefundUnknown: {
+    en: 'There was no answer. Send the same record again: one refund ID never counts twice.',
+    ja: '応答がありません。同じ記録をもう一度送ってください。同じ返金 ID が二重に数えられることはありません。',
+  },
+  checkoutProviderRefundName: { en: 'Made at {rail}', ja: '{rail} で返金' },
   checkoutRefundSent: {
     en: 'The provider has the refund. The money is on its way.',
     ja: '決済事業者が返金を受け付けました。返金は処理中です。',

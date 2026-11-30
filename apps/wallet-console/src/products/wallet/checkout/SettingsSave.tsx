@@ -20,13 +20,17 @@ export function saveFailedText(failure: unknown, firstSave: boolean): string {
   return errorText(failure, t('checkoutLoadFailed'));
 }
 
-/** The result of the last save, and the save button. `children` go before the button. */
+/**
+ * The result of the last save, and the save button. `children` go before the button. The button
+ * waits while another card of the page saves (`busy`).
+ */
 export function SaveActions(props: {
   readonly save: SaveState;
   readonly canManage: boolean;
+  readonly busy: boolean;
   readonly children?: React.ReactNode;
 }): React.JSX.Element {
-  const { save, canManage, children } = props;
+  const { save, canManage, busy, children } = props;
   return (
     <>
       {save.kind === 'failed' ? (
@@ -45,7 +49,7 @@ export function SaveActions(props: {
           <button
             type="submit"
             className="dashboard-pagination-button dashboard-pagination-button--primary dashboard-pagination-button--with-icon"
-            disabled={save.kind === 'saving'}
+            disabled={save.kind === 'saving' || busy}
           >
             <Lock size={15} aria-hidden="true" />
             {save.kind === 'saving' ? t('checkoutWorking') : t('checkoutSettingsSave')}

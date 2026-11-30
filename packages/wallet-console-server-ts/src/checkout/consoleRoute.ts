@@ -101,6 +101,18 @@ function auditEntry(
       metadata: { orderId: id, ...refund },
     };
   }
+  if (action === 'provider-refunds') {
+    const providerRefundId =
+      isPlainObject(body) && typeof body.providerRefundId === 'string'
+        ? body.providerRefundId.trim()
+        : null;
+    const named = namedRefund({ reference: `provider:${providerRefundId}` }, value);
+    return {
+      action: 'checkout.order.provider_refund',
+      summary: `Recorded a refund that the provider made for the order ${id}`,
+      metadata: { orderId: id, providerRefundId, ...named },
+    };
+  }
   if (action === 'refund-result') {
     return {
       action: 'checkout.order.refund_result',

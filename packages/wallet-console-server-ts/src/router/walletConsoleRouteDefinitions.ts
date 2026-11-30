@@ -106,10 +106,16 @@ const CHECKOUT_EDIT_ROUTES: readonly ConsoleRouteTuple[] = [
   ['console_checkout_order_review', 'POST', '/console/checkout/orders/:id/review'],
 ];
 
-// A refund sends money back to the customer, and its result decides if it can be sent again.
+// A refund sends money back to the customer, and its result decides if it can be sent again. A
+// record of a refund that the provider made tells the merchant's server that money went back.
 const CHECKOUT_EDIT_STEP_UP_ROUTES: readonly ConsoleRouteTuple[] = [
   ['console_checkout_order_refund', 'POST', '/console/checkout/orders/:id/refunds'],
   ['console_checkout_order_refund_result', 'POST', '/console/checkout/orders/:id/refund-result'],
+  [
+    'console_checkout_order_provider_refund',
+    'POST',
+    '/console/checkout/orders/:id/provider-refunds',
+  ],
 ];
 
 // The provider account gets the money, the routing and the event URL decide where the orders

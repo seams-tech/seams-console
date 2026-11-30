@@ -115,10 +115,37 @@ async function startService() {
           unexpectedPayments: unexpected.get(order.id) ?? [],
           refundsToDecide: pending.filter((reference) => toDecide.has(reference)),
           reviewVersion: reviewVersions.get(order.id) ?? 0,
+          // As KOMOJU: only the provider refunds a store payment or a bank transfer.
+          refundAtProvider: order.attempts.some(
+            ({ state, rail, method }) =>
+              state === 'succeeded' &&
+              rail === 'komoju' &&
+              ['konbini', 'bank_transfer', 'pay_easy'].includes(method),
+          ),
         },
       };
     }
     if (action === 'refunds') return refund(order, body);
+    if (action === 'provider-refunds') {
+      const reference = `provider:${body.providerRefundId}`;
+      const existing = order.refunds.find((made) => made.reference === reference);
+      if (existing && existing.amount !== body.amount)
+        return refuse(409, 'reference_reused', 'Another refund has this reference');
+      if (!existing) {
+        const id = `ref-${order.refunds.length + 1}`;
+        order.refunds.push({
+          id,
+          reference,
+          amount: body.amount,
+          state: 'succeeded',
+          createdAtMs: NOW,
+        });
+      }
+      // As the checkout: a record whose end was lost ends with the repeat.
+      if (existing?.state === 'pending') existing.state = 'succeeded';
+      settle(order);
+      return { status: 200, body: order };
+    }
     if (action === 'refund-result') {
       toDecide.delete(body.reference);
       order.refunds.find(({ reference }) => reference === body.reference)!.state = body.state;
@@ -361,7 +388,15 @@ test('an owner makes the checkout of an environment and connects an account', as
   await route.selectOption('KOMOJU');
   service.state.loseAnswers = 1;
   await button(settingsForm, 'Save with passkey').click();
-  await visible(page.getByText('There was no answer, so the change can be made or not made.'));
+  const unknown = 'There was no answer, so the change can be made or not made.';
+  await visible(page.getByText(unknown));
+  // The same save again is refused, because the lost save was made. That save can be the page's
+  // own, so the page still says that it cannot know.
+  const sent = service.changes.length;
+  await button(settingsForm, 'Save with passkey').click();
+  await expect.poll(() => service.changes.length).toBe(sent + 1);
+  await expect(settingsForm.getByRole('alert')).toContainText(unknown);
+  await expect(page.getByText('Another member changed these settings.')).toHaveCount(0);
   await page.reload();
   await expect(route).toHaveValue('komoju');
   await button(settingsForm, 'Save with passkey').click();
@@ -432,18 +467,37 @@ test('an owner sets the look of the checkout, and the two forms of a page keep b
   await expect(pay).toHaveCSS('background-color', 'rgb(43, 122, 82)');
   await expect(pay).toHaveCSS('border-radius', '16px');
 
-  // The owner also changes a method in the other form, and saves the look first. The other form
-  // then saves on top of the look, because this page made the save in between.
+  // The owner also changes a method in the other form, and saves the look first. While that save
+  // runs, the other form waits. The read after the save gets no answer. The other form still
+  // saves on top of the look: the page took the new version from the answer of the save.
   const konbini = page.getByLabel('Provider of Konbini payments');
   await konbini.selectOption('KOMOJU');
+  const routingForm = page.locator('form', { has: konbini });
+  let release = (): void => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let readLost = false;
+  await page.route('**/console/checkout', async (request) => {
+    if (request.request().method() === 'PUT') {
+      await held;
+      return request.continue();
+    }
+    if (readLost) return request.continue();
+    readLost = true;
+    return request.abort();
+  });
   await button(card, 'Save with passkey').click();
+  await expect(button(routingForm, 'Save with passkey')).toBeDisabled();
+  release();
   await visible(card.getByText('Saved.'));
+  await expect.poll(() => readLost).toBe(true);
   const theme = { accent: '#2b7a52', radius: 16, fontFamily: 'Georgia' };
   expect(service.state.config.theme).toEqual(theme);
-  const routingForm = page.locator('form', { has: konbini });
   await button(routingForm, 'Save with passkey').click();
   await visible(routingForm.getByText('Saved.'));
   expect(service.state.config).toMatchObject({ routing: { konbini: 'komoju' }, theme });
+  await page.unroute('**/console/checkout');
 
   // Another member changes the look while the owner edits it: the owner's save is refused.
   await card.getByLabel(/^Button height/).fill('56');
@@ -592,6 +646,80 @@ test('an owner sets the result of a refund that the provider cannot find', async
   // The amount is free again, and the old message is gone.
   await expect(page.getByLabel('Amount, at most ¥1,005')).toBeVisible();
   await expect(page.getByRole('alert')).toHaveCount(0);
+});
+
+test('an editor records a refund that only KOMOJU can make, and a lost answer counts it once', async ({
+  browser,
+}) => {
+  const order = service.orders[6]!;
+  Object.assign(order.attempts[0]!, { method: 'konbini', rail: 'komoju' });
+  const page = await open(browser, 'editor', `/dashboard/checkout/orders/${order.id}`);
+  await visible(page.getByText('KOMOJU cannot refund this payment through the checkout.'));
+  await expect(button(page, 'Refund with passkey')).toHaveCount(0);
+  await expect(page.getByLabel('Amount, at most ¥1,006')).toBeVisible();
+  // The label names what is left, so it changes with each refund.
+  const amount = page.getByLabel('Amount, at most');
+  const id = page.getByLabel('KOMOJU refund ID');
+  const send = button(page, 'Record with passkey');
+  service.changes.length = 0;
+  await amount.fill('300');
+  await send.click();
+  await expect(page.getByRole('alert')).toHaveText(
+    'Enter the refund ID from the dashboard of the provider.',
+  );
+  expect(service.changes).toEqual([]);
+
+  // The service makes the record, and its answer is lost. Another ID would be a second refund,
+  // so the fields do not change, and the same record goes again.
+  service.state.loseAnswers = 1;
+  await id.fill(' rf_1 ');
+  await send.click();
+  await expect(page.getByRole('alert')).toContainText('Send the same record again');
+  await expect(id).toBeDisabled();
+  await expect(amount).toBeDisabled();
+  await send.click();
+  // The answer to the repeat opens the fields again, empty.
+  await expect(id).toHaveValue('');
+  await expect(id).toBeEnabled();
+  await visible(page.getByText('Made at KOMOJU rf_1'));
+  const record = { providerRefundId: 'rf_1', amount: 300 };
+  expect(service.changes.map(({ path, body }) => [path, body])).toEqual([
+    [`orders/${order.id}/provider-refunds`, record],
+    [`orders/${order.id}/provider-refunds`, record],
+  ]);
+  expect(order.refunds).toMatchObject([{ reference: 'provider:rf_1', amount: 300 }]);
+  await expect(page.getByLabel('Amount, at most ¥706')).toBeVisible();
+  await expect(button(page, 'Check again')).toHaveCount(0);
+  // The same ID again is not a new record.
+  await amount.fill('100');
+  await id.fill('rf_1');
+  await send.click();
+  await expect(page.getByRole('alert')).toHaveText(
+    'This order already has a record of this refund ID.',
+  );
+
+  // A record whose end was lost stays pending, also after a reload. Check again sends the same
+  // record, and that ends it.
+  order.refunds.push({
+    id: 'ref-lost',
+    reference: 'provider:rf_7',
+    amount: 200,
+    state: 'pending',
+    createdAtMs: NOW,
+  });
+  await page.reload();
+  service.changes.length = 0;
+  await button(page, 'Check again').click();
+  await expect.poll(() => order.refunds.at(-1)?.state).toBe('succeeded');
+  await expect(page.getByRole('button', { name: /^(Check again|Working)/ })).toHaveCount(0);
+  await visible(page.getByText('Made at KOMOJU rf_7'));
+  expect(service.changes.map(({ path, body }) => [path, body])).toEqual([
+    [`orders/${order.id}/provider-refunds`, { providerRefundId: 'rf_7', amount: 200 }],
+  ]);
+  const events = await shop.auditEvents();
+  expect(events.filter(({ action }) => action === 'checkout.order.provider_refund')).toHaveLength(
+    3,
+  );
 });
 
 test('a review ends only for the money that the member saw', async ({ browser }) => {

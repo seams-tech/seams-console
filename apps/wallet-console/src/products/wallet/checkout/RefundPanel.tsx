@@ -15,6 +15,8 @@ import {
   mainAttempt,
   parseMoney,
   plainMoney,
+  providerRefundId,
+  PROVIDER_REFUND,
   railLabel,
   refundBadge,
   refundableAmount,
@@ -22,6 +24,7 @@ import {
 import {
   CheckoutRequestError,
   decideCheckoutRefund,
+  recordCheckoutProviderRefund,
   refundCheckoutOrder,
   type CheckoutOrder,
   type CheckoutOrderDetail,
@@ -29,9 +32,9 @@ import {
 } from './consoleCheckoutApi';
 import { useWalletRequestScope } from '../consoleWalletHttp';
 
-function refundError(error: unknown): string {
+function refundError(error: unknown, record = false): string {
   if (error instanceof CheckoutRequestError && error.outcomeUnknown) {
-    return t('checkoutRefundUnknown');
+    return t(record ? 'checkoutProviderRefundUnknown' : 'checkoutRefundUnknown');
   }
   return errorText(error, t('checkoutLoadFailed'));
 }
@@ -44,16 +47,20 @@ function announce(order: CheckoutOrder, reference: string): void {
 }
 
 /**
- * A new refund. Its name makes a repeat the same refund, so after a request with no answer the
- * fields stay as they are and cannot change: the member can only send the same refund again.
- * Another name would be a second refund.
+ * A new refund, or with `atProvider` the record of a refund that the member made at that provider.
+ * Its name makes a repeat the same refund, so after a request with no answer the fields stay as
+ * they are and cannot change: the member can only send the same request again. Another name would
+ * be a second refund. The name of a record is the provider's refund ID.
  */
 function RefundForm(props: {
   readonly order: CheckoutOrder;
   readonly left: number;
+  /** The provider, when only it can refund the payment. */
+  readonly atProvider: string | null;
   readonly onChanged: () => Promise<void>;
 }): React.JSX.Element {
-  const { order, left, onChanged } = props;
+  const { order, left, atProvider, onChanged } = props;
+  const record = atProvider !== null;
   const { currency } = order;
   const scope = useWalletRequestScope();
   const [amount, setAmount] = React.useState('');
@@ -74,24 +81,36 @@ function RefundForm(props: {
     event.preventDefault();
     const minor = parseMoney(amount, currency);
     const name = reference.trim();
-    const used = order.refunds.some((refund) => refund.reference === name);
+    const full = record ? `${PROVIDER_REFUND}${name}` : name;
+    const used = order.refunds.some((refund) => refund.reference === full);
     if (!unanswered && (minor === null || minor < 1 || minor > left)) {
       const min = formatMoney({ amount: 1, currency });
       const max = formatMoney({ amount: left, currency });
       return setError(t('checkoutRefundAmountInvalid', { min, max }));
     }
-    if (!name) return setError(t('checkoutRefundReferenceMissing'));
-    if (used && !unanswered) return setError(t('checkoutRefundReferenceUsed'));
+    if (!name) {
+      return setError(
+        t(record ? 'checkoutProviderRefundIdMissing' : 'checkoutRefundReferenceMissing'),
+      );
+    }
+    if (used && !unanswered) {
+      return setError(t(record ? 'checkoutProviderRefundIdUsed' : 'checkoutRefundReferenceUsed'));
+    }
     setSending(true);
     setError('');
     try {
-      const made = await refundCheckoutOrder(scope, order.id, { reference: name, amount: minor! });
-      announce(made, name);
+      const made = record
+        ? await recordCheckoutProviderRefund(scope, order.id, {
+            providerRefundId: name,
+            amount: minor!,
+          })
+        : await refundCheckoutOrder(scope, order.id, { reference: name, amount: minor! });
+      announce(made, full);
       setAmount('');
       setReference('');
       setUnanswered(false);
     } catch (failure: unknown) {
-      setError(refundError(failure));
+      setError(refundError(failure, record));
       // Only an answer of the Console or the checkout opens the fields again. A cancelled passkey
       // or an answer that the page cannot read says nothing about the refund.
       const unknown = failure instanceof CheckoutRequestError ? failure.outcomeUnknown : null;
@@ -103,6 +122,16 @@ function RefundForm(props: {
 
   return (
     <form className="checkout-form" onSubmit={(event) => void submit(event)} noValidate>
+      {atProvider ? (
+        <>
+          <p className="dashboard-form-alert dashboard-form-alert--notice">
+            {t('checkoutProviderRefundNotice', { rail: atProvider })}
+          </p>
+          <h4 className="checkout-form-title">
+            {t('checkoutProviderRefundTitle', { rail: atProvider })}
+          </h4>
+        </>
+      ) : null}
       <CheckoutField
         label={t('checkoutRefundAmountLabel', { amount: formatMoney({ amount: left, currency }) })}
         value={amount}
@@ -112,10 +141,15 @@ function RefundForm(props: {
         onChange={edit(setAmount)}
       />
       <CheckoutField
-        label={t('checkoutRefundReferenceLabel')}
+        label={
+          atProvider
+            ? t('checkoutProviderRefundId', { rail: atProvider })
+            : t('checkoutRefundReferenceLabel')
+        }
+        hint={atProvider ? t('checkoutProviderRefundIdHint') : undefined}
         value={reference}
-        placeholder="return-7"
-        maxLength={200}
+        placeholder={atProvider ? undefined : 'return-7'}
+        maxLength={atProvider ? 200 - PROVIDER_REFUND.length : 200}
         disabled={sending || unanswered}
         onChange={edit(setReference)}
       />
@@ -131,7 +165,9 @@ function RefundForm(props: {
           disabled={sending}
         >
           <Lock size={15} aria-hidden="true" />
-          {sending ? t('checkoutWorking') : t('checkoutRefundSubmit')}
+          {sending
+            ? t('checkoutWorking')
+            : t(record ? 'checkoutProviderRefundSubmit' : 'checkoutRefundSubmit')}
         </button>
       </div>
     </form>
@@ -256,19 +292,27 @@ function RefundRow(props: {
 }): React.JSX.Element {
   const { order, refund, canDecide, canEdit, onChanged } = props;
   const scope = useWalletRequestScope();
+  const recordedId = providerRefundId(refund);
   const [sending, setSending] = React.useState(false);
   const [deciding, setDeciding] = React.useState(false);
   const [error, setError] = React.useState('');
 
   // The same request again: it reads the result, or sends a refund that the provider does not have.
+  // A record that is pending lost its end, and the same record again ends it.
   async function check(): Promise<void> {
     setSending(true);
     setError('');
     try {
       const { reference, amount } = refund;
-      announce(await refundCheckoutOrder(scope, order.id, { reference, amount }), reference);
+      const made = recordedId
+        ? await recordCheckoutProviderRefund(scope, order.id, {
+            providerRefundId: recordedId,
+            amount,
+          })
+        : await refundCheckoutOrder(scope, order.id, { reference, amount });
+      announce(made, reference);
     } catch (failure: unknown) {
-      setError(refundError(failure));
+      setError(refundError(failure, recordedId !== null));
     }
     await onChanged();
     setSending(false);
@@ -278,7 +322,9 @@ function RefundRow(props: {
     <li>
       <div className="checkout-list-line">
         <span className="checkout-refund-name">
-          {refund.reference}{' '}
+          {recordedId
+            ? `${t('checkoutProviderRefundName', { rail: railLabel(mainAttempt(order)?.rail ?? '') })} ${recordedId}`
+            : refund.reference}{' '}
           <span className="checkout-number">
             {formatMoney({ amount: refund.amount, currency: order.currency })}
           </span>
@@ -334,8 +380,9 @@ export function RefundPanel(props: {
   readonly onChanged: () => Promise<void>;
 }): React.JSX.Element {
   const { detail, canEdit, onChanged } = props;
-  const { order, refundsToDecide } = detail;
+  const { order, refundsToDecide, refundAtProvider } = detail;
   const left = refundableAmount(order);
+  const atProvider = refundAtProvider ? railLabel(mainAttempt(order)?.rail ?? '') : null;
   return (
     <section aria-labelledby="checkout-refunds" className="checkout-column">
       <h3 id="checkout-refunds">{t('checkoutRefundsTitle')}</h3>
@@ -356,7 +403,9 @@ export function RefundPanel(props: {
           ))}
         </ul>
       ) : null}
-      {canEdit && left > 0 ? <RefundForm order={order} left={left} onChanged={onChanged} /> : null}
+      {canEdit && left > 0 ? (
+        <RefundForm order={order} left={left} atProvider={atProvider} onChanged={onChanged} />
+      ) : null}
     </section>
   );
 }

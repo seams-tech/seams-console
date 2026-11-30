@@ -9,9 +9,9 @@ import { CheckoutField } from './CheckoutField';
 import { errorText, methodLabel, railLabel, sortMethods } from './checkoutPresentation';
 import {
   readCheckoutSettings,
-  saveCheckoutConfig,
   type CheckoutConfig,
   type CheckoutSettings,
+  type SavedCheckoutConfig,
 } from './consoleCheckoutApi';
 import { useWalletRequestScope } from '../consoleWalletHttp';
 import { EventSecretModal, EventSecretSection } from './EventSecret';
@@ -19,7 +19,12 @@ import { RailAccounts } from './RailAccounts';
 import { WalletDomainSection } from './WalletDomain';
 import { ThemeCard } from './ThemeCard';
 import { SaveActions, saveFailedText, type SaveState } from './SettingsSave';
-import { settingsFormOf, useSettingsForm } from './settingsForm';
+import {
+  settingsFormOf,
+  useSettingsForm,
+  useSettingsSaves,
+  type SettingsSaves,
+} from './settingsForm';
 import './checkout.css';
 
 const DEFAULT_VOUCHER_DAYS = 3;
@@ -108,15 +113,12 @@ function MethodRow(props: {
 function ConfigForm(props: {
   readonly settings: CheckoutSettings;
   readonly canManage: boolean;
-  /** The versions that the saves of this page made. */
-  readonly savedHere: ReadonlySet<number>;
+  readonly saves: SettingsSaves;
   /** The save made the checkout, and this is its event secret. */
   readonly onSecret: (secret: string) => void;
-  readonly onSaved: (version: number) => Promise<void>;
 }): React.JSX.Element {
-  const { settings, canManage, savedHere, onSecret, onSaved } = props;
-  const scope = useWalletRequestScope();
-  const [form, setForm] = useSettingsForm(settings, draftOf, savedHere);
+  const { settings, canManage, saves, onSecret } = props;
+  const [form, setForm] = useSettingsForm(settings, draftOf, saves.savedHere);
   const { draft } = form;
   const [errors, setErrors] = React.useState<DraftErrors>({});
   const [save, setSave] = React.useState<SaveState>({ kind: 'idle' });
@@ -141,7 +143,7 @@ function ConfigForm(props: {
     if (Object.keys(found).length > 0) return;
     setSave({ kind: 'saving' });
     try {
-      const saved = await saveCheckoutConfig(scope, form.version, {
+      const saved = await saves.save(form.version, {
         // The fields that this form does not show stay as they are.
         ...form.base,
         routing: draft.routing,
@@ -151,7 +153,6 @@ function ConfigForm(props: {
       setForm(settingsFormOf(saved.config, saved.configVersion, draftOf));
       if (saved.eventSecret) onSecret(saved.eventSecret);
       setSave({ kind: 'saved' });
-      await onSaved(saved.configVersion);
     } catch (failure: unknown) {
       setSave({ kind: 'failed', message: saveFailedText(failure, form.base === null) });
     }
@@ -198,7 +199,7 @@ function ConfigForm(props: {
           />
         </div>
       </section>
-      <SaveActions save={save} canManage={canManage} />
+      <SaveActions save={save} canManage={canManage} busy={saves.busy} />
     </form>
   );
 }
@@ -214,11 +215,16 @@ export function CheckoutSettingsPage(): React.JSX.Element {
   const scope = useWalletRequestScope();
   const [load, setLoad] = React.useState<LoadState>({ kind: 'loading' });
   const [secret, setSecret] = React.useState<string | null>(null);
-  const [savedHere, setSavedHere] = React.useState<ReadonlySet<number>>(() => new Set());
 
   const refresh = React.useCallback(async (): Promise<void> => {
     try {
-      setLoad({ kind: 'ready', settings: await readCheckoutSettings(scope) });
+      const settings = await readCheckoutSettings(scope);
+      // A read that left before a save can come after it. Then it is older than the page.
+      setLoad((current) =>
+        current.kind === 'ready' && current.settings.configVersion > settings.configVersion
+          ? current
+          : { kind: 'ready', settings },
+      );
     } catch (error: unknown) {
       const message = errorText(error, t('checkoutLoadFailed'));
       // Settings that are on the screen stay there when a later read fails.
@@ -231,12 +237,17 @@ export function CheckoutSettingsPage(): React.JSX.Element {
   }, [refresh]);
 
   const saved = React.useCallback(
-    async (version: number): Promise<void> => {
-      setSavedHere((before) => new Set([...before, version]));
-      await refresh();
+    ({ config, configVersion }: SavedCheckoutConfig): void => {
+      setLoad((current) =>
+        current.kind === 'ready' && current.settings.configVersion < configVersion
+          ? { kind: 'ready', settings: { ...current.settings, config, configVersion } }
+          : current,
+      );
+      void refresh();
     },
     [refresh],
   );
+  const saves = useSettingsSaves(scope, saved);
 
   const settings = load.kind === 'ready' ? load.settings : null;
   const { routing = {} } = settings?.config ?? {};
@@ -262,17 +273,11 @@ export function CheckoutSettingsPage(): React.JSX.Element {
           <ConfigForm
             settings={settings}
             canManage={canManage}
-            savedHere={savedHere}
+            saves={saves}
             onSecret={setSecret}
-            onSaved={saved}
           />
           {settings.config ? (
-            <ThemeCard
-              settings={settings}
-              canManage={canManage}
-              savedHere={savedHere}
-              onSaved={saved}
-            />
+            <ThemeCard settings={settings} canManage={canManage} saves={saves} />
           ) : null}
           {deviceWallets && canManage ? <WalletDomainSection /> : null}
           {settings.config && canManage ? <EventSecretSection onMade={setSecret} /> : null}

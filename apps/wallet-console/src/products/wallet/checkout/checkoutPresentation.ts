@@ -37,6 +37,14 @@ export function sortMethods(methods: Iterable<string>): string[] {
   return [...new Set(methods)].sort((left, right) => place(left) - place(right));
 }
 
+/** The reference of a refund that the provider made, before the provider's refund ID. */
+export const PROVIDER_REFUND = 'provider:';
+
+/** The provider's refund ID of a refund that the provider made, or null for another refund. */
+export function providerRefundId({ reference }: { readonly reference: string }): string | null {
+  return reference.startsWith(PROVIDER_REFUND) ? reference.slice(PROVIDER_REFUND.length) : null;
+}
+
 export function railLabel(rail: string): string {
   if (rail === 'stripe') return 'Stripe';
   return rail === 'komoju' ? 'KOMOJU' : rail;
