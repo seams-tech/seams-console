@@ -276,6 +276,10 @@ test('an owner makes the checkout of an environment and connects an account', as
   browser,
 }) => {
   const page = await open(browser, 'owner', '/dashboard/checkout/settings');
+  // The settings form. After the first save the page also shows the look of the checkout.
+  const settingsForm = page.locator('form', {
+    has: page.getByRole('heading', { name: 'Methods' }),
+  });
   await expect(button(page, 'Connect Stripe')).toBeDisabled({ timeout: 60_000 });
   await page.getByLabel('Provider of Card payments').selectOption('Stripe');
   await visible(page.getByText('Not shown to customers: Stripe is not connected.'));
@@ -283,7 +287,7 @@ test('an owner makes the checkout of an environment and connects an account', as
   // Two wrong fields, then the first save. It needs the owner's passkey, and shows the secret once.
   await page.getByLabel('Event URL of your server').fill('http://shop.example.com');
   await page.getByLabel('Days that a voucher stays payable').fill('61');
-  await button(page, 'Save with passkey').click();
+  await button(settingsForm, 'Save with passkey').click();
   await visible(page.getByText('Enter a URL that starts with https://.'));
   await visible(page.getByText('Enter a whole number of days from 1 to 60.'));
   expect(service.changes).toEqual([]);
@@ -296,13 +300,13 @@ test('an owner makes the checkout of an environment and connects an account', as
     if (service.state.version === 0) service.saveAsAnother(someone);
     await request.continue();
   });
-  await button(page, 'Save with passkey').click();
+  await button(settingsForm, 'Save with passkey').click();
   await visible(page.getByText('Another member changed these settings.'));
   expect(service.state.config).toBe(someone);
   await page.unroute(passkey);
   service.state.config = null;
   service.state.version = 0;
-  await button(page, 'Save with passkey').click();
+  await button(settingsForm, 'Save with passkey').click();
   const dialog = page.getByRole('dialog');
   await visible(dialog.getByText('ces_1'));
   await page.keyboard.press('Escape');
@@ -347,7 +351,7 @@ test('an owner makes the checkout of an environment and connects an account', as
   });
 
   await expect(route).toHaveValue('komoju');
-  await button(page, 'Save with passkey').click();
+  await button(settingsForm, 'Save with passkey').click();
   await visible(page.getByText('Another member changed these settings.'));
   expect(service.state.config).toBe(other);
 
@@ -356,12 +360,12 @@ test('an owner makes the checkout of an environment and connects an account', as
   await page.reload();
   await route.selectOption('KOMOJU');
   service.state.loseAnswers = 1;
-  await button(page, 'Save with passkey').click();
+  await button(settingsForm, 'Save with passkey').click();
   await visible(page.getByText('There was no answer, so the change can be made or not made.'));
   await page.reload();
   await expect(route).toHaveValue('komoju');
-  await button(page, 'Save with passkey').click();
-  await visible(page.getByText('Saved.'));
+  await button(settingsForm, 'Save with passkey').click();
+  await visible(settingsForm.getByText('Saved.'));
   expect(service.state.config).toEqual({
     routing: { card: 'stripe', paypay: 'komoju' },
     eventUrl: 'https://shop.example.com/other-events',
@@ -379,12 +383,12 @@ test('an owner makes the checkout of an environment and connects an account', as
   });
   const days = page.getByLabel('Days that a voucher stays payable');
   await days.fill('9');
-  await button(page, 'Save with passkey').click();
+  await button(settingsForm, 'Save with passkey').click();
   await expect.poll(() => readLost).toBe(true);
   await days.fill('10');
-  await button(page, 'Save with passkey').click();
+  await button(settingsForm, 'Save with passkey').click();
   await expect.poll(() => service.state.config.voucherDays).toBe(10);
-  await visible(page.getByText('Saved.'));
+  await visible(settingsForm.getByText('Saved.'));
   await page.unroute('**/console/checkout');
 
   // Another tab selects another environment. The requests of this page keep its environment.
@@ -404,6 +408,57 @@ test('an owner makes the checkout of an environment and connects an account', as
   const events = await shop.auditEvents();
   expect(events.filter(({ action }) => action === 'checkout.rail.connect')).toHaveLength(2);
   expect(JSON.stringify(events)).not.toMatch(/rk_test|whsec_|ces_/);
+});
+
+test('an owner sets the look of the checkout, and the two forms of a page keep both saves', async ({
+  browser,
+}) => {
+  const page = await open(browser, 'owner', '/dashboard/checkout/settings');
+  const card = page.locator('form', {
+    has: page.getByRole('heading', { name: 'Look of the checkout' }),
+  });
+  const accent = card.getByLabel('Accent color', { exact: true });
+  const pay = card.locator('.checkout-theme-pay');
+  await visible(accent);
+  await expect(pay).toHaveCSS('background-color', 'rgb(31, 41, 55)');
+
+  // A colour of another form is not sent. The preview follows the draft.
+  await accent.fill('green');
+  await button(card, 'Save with passkey').click();
+  await visible(card.getByText('Enter a color as # and 3 or 6 hex digits'));
+  await accent.fill('#2b7a52');
+  await card.getByLabel(/^Corner radius/).fill('16');
+  await card.getByLabel('Font', { exact: true }).selectOption('Georgia');
+  await expect(pay).toHaveCSS('background-color', 'rgb(43, 122, 82)');
+  await expect(pay).toHaveCSS('border-radius', '16px');
+
+  // The owner also changes a method in the other form, and saves the look first. The other form
+  // then saves on top of the look, because this page made the save in between.
+  const konbini = page.getByLabel('Provider of Konbini payments');
+  await konbini.selectOption('KOMOJU');
+  await button(card, 'Save with passkey').click();
+  await visible(card.getByText('Saved.'));
+  const theme = { accent: '#2b7a52', radius: 16, fontFamily: 'Georgia' };
+  expect(service.state.config.theme).toEqual(theme);
+  const routingForm = page.locator('form', { has: konbini });
+  await button(routingForm, 'Save with passkey').click();
+  await visible(routingForm.getByText('Saved.'));
+  expect(service.state.config).toMatchObject({ routing: { konbini: 'komoju' }, theme });
+
+  // Another member changes the look while the owner edits it: the owner's save is refused.
+  await card.getByLabel(/^Button height/).fill('56');
+  service.saveAsAnother({ ...service.state.config, theme: { accent: '#000000' } });
+  await button(card, 'Save with passkey').click();
+  await visible(card.getByText('Another member changed these settings.'));
+  expect(service.state.config.theme).toEqual({ accent: '#000000' });
+
+  // The Seams default sends no theme.
+  await page.reload();
+  await button(card, 'Reset to Seams default').click();
+  await expect(pay).toHaveCSS('background-color', 'rgb(31, 41, 55)');
+  await button(card, 'Save with passkey').click();
+  await visible(card.getByText('Saved.'));
+  expect(service.state.config).not.toHaveProperty('theme');
 });
 
 test('a member reads all orders in pages, and the filter stays on the way back', async ({

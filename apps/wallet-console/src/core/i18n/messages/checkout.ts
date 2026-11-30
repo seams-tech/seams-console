@@ -273,6 +273,33 @@ export const checkoutMessages = {
   },
   checkoutSettingsSaved: { en: 'Saved.', ja: '保存しました。' },
 
+  // Settings: the look of the checkout
+  checkoutThemeTitle: { en: 'Look of the checkout', ja: 'チェックアウトの見た目' },
+  checkoutThemeLead: {
+    en: 'The default for each page of this environment. A page that gives its own theme in checkout.open uses that one.',
+    ja: 'この環境の各ページの既定です。checkout.open で独自のテーマを指定したページでは、そのテーマを使います。',
+  },
+  checkoutThemeAccent: { en: 'Accent color', ja: 'アクセントカラー' },
+  checkoutThemeAccentPicker: { en: 'Pick the accent color', ja: 'アクセントカラーを選ぶ' },
+  checkoutThemeAccentInvalid: {
+    en: 'Enter a color as # and 3 or 6 hex digits, for example #2b7a52.',
+    ja: '# と 3 桁または 6 桁の 16 進数で色を入力してください（例: #2b7a52）。',
+  },
+  checkoutThemeRadius: { en: 'Corner radius, px: {value}', ja: '角の丸み（px）: {value}' },
+  checkoutThemeButtonHeight: {
+    en: 'Button height, px: {value}',
+    ja: 'ボタンの高さ（px）: {value}',
+  },
+  checkoutThemeFont: { en: 'Font', ja: 'フォント' },
+  checkoutThemeFontSystem: { en: 'System font', ja: 'システムフォント' },
+  checkoutThemeFontHint: {
+    en: 'The checkout loads no font file. A device without this font shows its system font.',
+    ja: 'チェックアウトはフォントファイルを読み込みません。このフォントがない端末では、システムフォントで表示します。',
+  },
+  checkoutThemePreview: { en: 'Preview of the checkout', ja: 'チェックアウトのプレビュー' },
+  checkoutThemePay: { en: 'Pay {amount}', ja: '{amount} を支払う' },
+  checkoutThemeReset: { en: 'Reset to Seams default', ja: 'Seams の既定に戻す' },
+
   // Settings: event secret
   checkoutSecretTitle: { en: 'Event secret', ja: 'イベントシークレット' },
   checkoutSecretLead: {

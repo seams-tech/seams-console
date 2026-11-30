@@ -143,6 +143,85 @@
   gap: 24px;
 }
 
+/* The look of the checkout: the fields, and the frame as the customer sees it. The frame is
+   always light, so the preview keeps the frame's own colours in each Console theme. */
+.checkout-theme {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 24px;
+  align-items: start;
+}
+
+.checkout-theme-fields {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+
+.checkout-theme-fields input[type='range'] {
+  width: 100%;
+}
+
+.checkout-theme-accent {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.checkout-theme-accent input[type='color'] {
+  flex: none;
+  width: 44px;
+  height: 36px;
+  padding: 2px;
+}
+
+.checkout-theme-preview {
+  padding: 16px;
+  border-radius: var(--dashboard-radius-2xl);
+  background: var(--dashboard-surface-soft);
+}
+
+.checkout-theme-frame {
+  display: grid;
+  gap: 8px;
+  padding: 16px;
+  border: 1px solid #d1d5db;
+  background: #ffffff;
+  color: #111827;
+  color-scheme: light;
+  font-family:
+    system-ui,
+    -apple-system,
+    'Segoe UI',
+    'Hiragino Sans',
+    'Noto Sans JP',
+    sans-serif;
+}
+
+.checkout-theme-amount {
+  margin: 0 0 4px;
+  font-size: 15px;
+  font-weight: 500;
+}
+
+.checkout-theme-method {
+  padding: 10px 12px;
+  border: 1px solid #d1d5db;
+  font-size: 14px;
+}
+
+.checkout-theme-method[data-selected='true'] {
+  border-width: 2px;
+}
+
+.checkout-theme-pay {
+  display: grid;
+  place-items: center;
+  margin-top: 4px;
+  font-size: 15px;
+  font-weight: 500;
+}
+
 .checkout-columns > .dashboard-form-field {
   align-content: start;
 }
@@ -322,7 +401,8 @@
     padding: 18px 16px;
   }
 
-  .checkout-columns {
+  .checkout-columns,
+  .checkout-theme {
     grid-template-columns: minmax(0, 1fr);
   }
 

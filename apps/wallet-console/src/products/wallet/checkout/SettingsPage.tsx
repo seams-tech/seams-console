@@ -1,5 +1,4 @@
 import React from 'react';
-import { Lock } from 'lucide-react';
 import { t } from '@core/i18n';
 import {
   canDashboardManageProjects,
@@ -9,7 +8,6 @@ import { DashboardPageSkeleton } from '@core/dashboard/components/DashboardSkele
 import { CheckoutField } from './CheckoutField';
 import { errorText, methodLabel, railLabel, sortMethods } from './checkoutPresentation';
 import {
-  CheckoutRequestError,
   readCheckoutSettings,
   saveCheckoutConfig,
   type CheckoutConfig,
@@ -19,6 +17,9 @@ import { useWalletRequestScope } from '../consoleWalletHttp';
 import { EventSecretModal, EventSecretSection } from './EventSecret';
 import { RailAccounts } from './RailAccounts';
 import { WalletDomainSection } from './WalletDomain';
+import { ThemeCard } from './ThemeCard';
+import { SaveActions, saveFailedText, type SaveState } from './SettingsSave';
+import { settingsFormOf, useSettingsForm } from './settingsForm';
 import './checkout.css';
 
 const DEFAULT_VOUCHER_DAYS = 3;
@@ -33,17 +34,6 @@ type Draft = {
 
 type DraftErrors = { readonly eventUrl?: string; readonly voucherDays?: string };
 
-/** A draft, and the settings that it came from with their version. A save names the version. */
-type Form = {
-  readonly base: CheckoutConfig | null;
-  readonly version: number;
-  readonly draft: Draft;
-};
-
-type SaveState =
-  | { readonly kind: 'idle' | 'saving' | 'saved' }
-  | { readonly kind: 'failed'; readonly message: string };
-
 function draftOf(config: CheckoutConfig | null): Draft {
   return {
     routing: config?.routing ?? {},
@@ -51,13 +41,6 @@ function draftOf(config: CheckoutConfig | null): Draft {
     voucherDays: String(config?.voucherDays ?? DEFAULT_VOUCHER_DAYS),
   };
 }
-
-function formOf(config: CheckoutConfig | null, version: number): Form {
-  return { base: config, version, draft: draftOf(config) };
-}
-
-const same = (one: unknown, other: unknown): boolean =>
-  JSON.stringify(one) === JSON.stringify(other);
 
 function isHttpsUrl(text: string): boolean {
   try {
@@ -125,29 +108,20 @@ function MethodRow(props: {
 function ConfigForm(props: {
   readonly settings: CheckoutSettings;
   readonly canManage: boolean;
+  /** The versions that the saves of this page made. */
+  readonly savedHere: ReadonlySet<number>;
   /** The save made the checkout, and this is its event secret. */
   readonly onSecret: (secret: string) => void;
-  readonly onSaved: () => Promise<void>;
+  readonly onSaved: (version: number) => Promise<void>;
 }): React.JSX.Element {
-  const { settings, canManage, onSecret, onSaved } = props;
-  const { config, configVersion } = settings;
+  const { settings, canManage, savedHere, onSecret, onSaved } = props;
   const scope = useWalletRequestScope();
-  const [form, setForm] = React.useState<Form>(() => formOf(config, configVersion));
+  const [form, setForm] = useSettingsForm(settings, draftOf, savedHere);
   const { draft } = form;
   const [errors, setErrors] = React.useState<DraftErrors>({});
   const [save, setSave] = React.useState<SaveState>({ kind: 'idle' });
   const disabled = !canManage || save.kind === 'saving';
   const methods = sortMethods(settings.rails.flatMap((rail) => rail.methods));
-
-  // A newer read replaces a draft that the member did not change. A changed draft keeps the
-  // version that it came from, so the checkout refuses its save after the change of another member.
-  React.useEffect(() => {
-    setForm((current) =>
-      current.version === configVersion || !same(current.draft, draftOf(current.base))
-        ? current
-        : formOf(config, configVersion),
-    );
-  }, [config, configVersion]);
 
   function edit(change: Partial<Draft>): void {
     setForm((current) => ({ ...current, draft: { ...current.draft, ...change } }));
@@ -174,18 +148,12 @@ function ConfigForm(props: {
         eventUrl: draft.eventUrl.trim() || null,
         voucherDays: Number(draft.voucherDays),
       });
-      setForm(formOf(saved.config, saved.configVersion));
+      setForm(settingsFormOf(saved.config, saved.configVersion, draftOf));
       if (saved.eventSecret) onSecret(saved.eventSecret);
       setSave({ kind: 'saved' });
-      await onSaved();
+      await onSaved(saved.configVersion);
     } catch (failure: unknown) {
-      const unknown = failure instanceof CheckoutRequestError && failure.outcomeUnknown;
-      // The first save makes the event secret, and no route gives it again.
-      const lost = form.base === null ? t('checkoutFirstSaveUnknown') : t('checkoutChangeUnknown');
-      setSave({
-        kind: 'failed',
-        message: unknown ? lost : errorText(failure, t('checkoutLoadFailed')),
-      });
+      setSave({ kind: 'failed', message: saveFailedText(failure, form.base === null) });
     }
   }
 
@@ -230,28 +198,7 @@ function ConfigForm(props: {
           />
         </div>
       </section>
-      {save.kind === 'failed' ? (
-        <p className="dashboard-form-alert" role="alert">
-          {save.message}
-        </p>
-      ) : null}
-      {save.kind === 'saved' ? (
-        <p className="dashboard-form-hint" role="status">
-          {t('checkoutSettingsSaved')}
-        </p>
-      ) : null}
-      {canManage ? (
-        <div className="dashboard-form-actions">
-          <button
-            type="submit"
-            className="dashboard-pagination-button dashboard-pagination-button--primary dashboard-pagination-button--with-icon"
-            disabled={save.kind === 'saving'}
-          >
-            <Lock size={15} aria-hidden="true" />
-            {save.kind === 'saving' ? t('checkoutWorking') : t('checkoutSettingsSave')}
-          </button>
-        </div>
-      ) : null}
+      <SaveActions save={save} canManage={canManage} />
     </form>
   );
 }
@@ -267,6 +214,7 @@ export function CheckoutSettingsPage(): React.JSX.Element {
   const scope = useWalletRequestScope();
   const [load, setLoad] = React.useState<LoadState>({ kind: 'loading' });
   const [secret, setSecret] = React.useState<string | null>(null);
+  const [savedHere, setSavedHere] = React.useState<ReadonlySet<number>>(() => new Set());
 
   const refresh = React.useCallback(async (): Promise<void> => {
     try {
@@ -281,6 +229,14 @@ export function CheckoutSettingsPage(): React.JSX.Element {
   React.useEffect(() => {
     void refresh();
   }, [refresh]);
+
+  const saved = React.useCallback(
+    async (version: number): Promise<void> => {
+      setSavedHere((before) => new Set([...before, version]));
+      await refresh();
+    },
+    [refresh],
+  );
 
   const settings = load.kind === 'ready' ? load.settings : null;
   const { routing = {} } = settings?.config ?? {};
@@ -306,9 +262,18 @@ export function CheckoutSettingsPage(): React.JSX.Element {
           <ConfigForm
             settings={settings}
             canManage={canManage}
+            savedHere={savedHere}
             onSecret={setSecret}
-            onSaved={refresh}
+            onSaved={saved}
           />
+          {settings.config ? (
+            <ThemeCard
+              settings={settings}
+              canManage={canManage}
+              savedHere={savedHere}
+              onSaved={saved}
+            />
+          ) : null}
           {deviceWallets && canManage ? <WalletDomainSection /> : null}
           {settings.config && canManage ? <EventSecretSection onMade={setSecret} /> : null}
         </>

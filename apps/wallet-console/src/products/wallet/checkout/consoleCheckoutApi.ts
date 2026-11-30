@@ -102,6 +102,20 @@ export type CheckoutConfig = {
   readonly voucherDays?: number;
   /** The login of returning customers. The screens keep it as it is. */
   readonly identity?: unknown;
+  /** The look of the checkout frame. A page's own theme wins for each value that it gives. */
+  readonly theme?: CheckoutTheme;
+};
+
+/** The values of a theme, as the checkout checks them. A value that is not there is the default. */
+export type CheckoutTheme = {
+  /** `#rgb` or `#rrggbb`. */
+  readonly accent?: string;
+  /** 0 to 32 CSS pixels. */
+  readonly radius?: number;
+  /** 36 to 64 CSS pixels. */
+  readonly buttonHeight?: number;
+  /** A font that the customer's device has. The checkout loads no font file. */
+  readonly fontFamily?: string;
 };
 
 export type CheckoutRail = {
@@ -227,8 +241,20 @@ function decodeSettings(raw: unknown): CheckoutSettings {
   };
 }
 
+function decodeTheme(raw: unknown): CheckoutTheme {
+  const { accent, radius, buttonHeight, fontFamily } = decodeRow(raw, 'theme');
+  return {
+    ...(accent === undefined ? {} : { accent: decodeText(accent, 'accent color') }),
+    ...(radius === undefined ? {} : { radius: decodeConsoleMinorAmount(radius, 'corner radius') }),
+    ...(buttonHeight === undefined
+      ? {}
+      : { buttonHeight: decodeConsoleMinorAmount(buttonHeight, 'button height') }),
+    ...(fontFamily === undefined ? {} : { fontFamily: decodeText(fontFamily, 'font') }),
+  };
+}
+
 function decodeConfig(raw: unknown): CheckoutConfig {
-  const { routing, eventUrl, voucherDays, identity } = decodeRow(raw, 'configuration');
+  const { routing, eventUrl, voucherDays, identity, theme } = decodeRow(raw, 'configuration');
   return {
     routing: Object.fromEntries(
       Object.entries(decodeRow(routing, 'routing')).map(([method, rail]) => [
@@ -241,6 +267,7 @@ function decodeConfig(raw: unknown): CheckoutConfig {
       ? {}
       : { voucherDays: decodeConsoleMinorAmount(voucherDays, 'voucher days') }),
     ...(identity === undefined ? {} : { identity }),
+    ...(theme === undefined ? {} : { theme: decodeTheme(theme) }),
   };
 }
 
