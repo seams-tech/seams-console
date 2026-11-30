@@ -72,7 +72,6 @@ function meetsRequirement(
     case 'project.view':
       return hasConsoleProjectAccess(claims, projectId, 'viewer');
     case 'project.edit':
-    case 'project.edit.step_up':
       return hasConsoleProjectAccess(claims, projectId, 'editor');
     case 'billing.view':
       return (

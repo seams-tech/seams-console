@@ -96,37 +96,6 @@ const BILLING_VIEW_ROUTES: readonly ConsoleRouteTuple[] = [
   ],
 ];
 
-const CHECKOUT_VIEW_ROUTES: readonly ConsoleRouteTuple[] = [
-  ['console_checkout_get', 'GET', '/console/checkout'],
-  ['console_checkout_orders_list', 'GET', '/console/checkout/orders'],
-  ['console_checkout_order_get', 'GET', '/console/checkout/orders/:id'],
-];
-
-const CHECKOUT_EDIT_ROUTES: readonly ConsoleRouteTuple[] = [
-  ['console_checkout_order_review', 'POST', '/console/checkout/orders/:id/review'],
-];
-
-// A refund sends money back to the customer, and its result decides if it can be sent again. A
-// record of a refund that the provider made tells the merchant's server that money went back.
-const CHECKOUT_EDIT_STEP_UP_ROUTES: readonly ConsoleRouteTuple[] = [
-  ['console_checkout_order_refund', 'POST', '/console/checkout/orders/:id/refunds'],
-  ['console_checkout_order_refund_result', 'POST', '/console/checkout/orders/:id/refund-result'],
-  [
-    'console_checkout_order_provider_refund',
-    'POST',
-    '/console/checkout/orders/:id/provider-refunds',
-  ],
-];
-
-// The provider account gets the money, the routing and the event URL decide where the orders
-// go, and the merchant's server trusts each event that the event secret signed.
-const CHECKOUT_MANAGE_STEP_UP_ROUTES: readonly ConsoleRouteTuple[] = [
-  ['console_checkout_configure', 'PUT', '/console/checkout'],
-  ['console_checkout_rail_connect', 'PUT', '/console/checkout/rails/:rail'],
-  ['console_checkout_wallet_domain', 'POST', '/console/checkout/wallet-domains'],
-  ['console_checkout_event_secret', 'POST', '/console/checkout/event-secret'],
-];
-
 const PLATFORM_SUPPORT_ROUTES: readonly ConsoleRouteTuple[] = [
   ['console_ops_cockpit_summary_get', 'GET', '/console/ops-cockpit/summary'],
 ];
@@ -261,10 +230,6 @@ export function createWalletConsoleBaseRouteDefinitions(): readonly ConsoleRoute
     ...defineConsoleRoutes('projects.manage', ENVIRONMENT_SETTINGS_MANAGE_ROUTES),
     ...defineConsoleRoutes('project.view', PROJECT_VIEW_ROUTES),
     ...defineConsoleRoutes('project.edit', PROJECT_EDIT_ROUTES),
-    ...defineConsoleRoutes('project.view', CHECKOUT_VIEW_ROUTES),
-    ...defineConsoleRoutes('project.edit', CHECKOUT_EDIT_ROUTES),
-    ...defineConsoleRoutes('project.edit.step_up', CHECKOUT_EDIT_STEP_UP_ROUTES),
-    ...defineConsoleRoutes('projects.manage.step_up', CHECKOUT_MANAGE_STEP_UP_ROUTES),
     ...defineConsoleRoutes('billing.view', BILLING_VIEW_ROUTES),
     ...defineConsoleRoutes('platform.support', PLATFORM_SUPPORT_ROUTES),
   ]);

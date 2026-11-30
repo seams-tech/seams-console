@@ -1,10 +1,10 @@
 import { expect, test, type Browser, type Page, type Request } from '@playwright/test';
-import { openCheckoutConsole, type CheckoutConsole } from '../../helpers/checkoutConsole.fixtures';
+import { openIsolatedConsole, type IsolatedConsole } from '../../helpers/isolatedConsole.fixtures';
 
 // Each Wallet page names its own project and environment in its requests. The dashboard stores
 // its selection for all tabs, so another tab can change the stored one while a page is open.
 
-let shop: CheckoutConsole;
+let shop: IsolatedConsole;
 
 test.describe.configure({ mode: 'serial' });
 test.setTimeout(120_000);
@@ -12,7 +12,7 @@ test.setTimeout(120_000);
 // eslint-disable-next-line no-empty-pattern -- Playwright gives the test info after the fixtures.
 test.beforeAll(async ({}, testInfo) => {
   testInfo.setTimeout(120_000);
-  shop = await openCheckoutConsole({ cacheDir: testInfo.outputPath('vite'), service: null });
+  shop = await openIsolatedConsole({ cacheDir: testInfo.outputPath('vite') });
 });
 
 test.afterAll(async () => {

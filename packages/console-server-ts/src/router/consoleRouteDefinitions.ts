@@ -16,12 +16,9 @@ export type ConsoleRouteRequirement =
   // fresh step-up evidence, which session claims cannot express. The
   // requirement is in the route table so a policy test can assert that every
   // such route carries it.
-  | 'project.edit.step_up'
   | 'owner.step_up'
   // The tenant-root refresh route keeps its existing `projects.manage`
-  // audience and gains step-up. Reusing `project.edit.step_up` here would
-  // widen it to any project editor, which is a different route, not a
-  // stricter one.
+  // audience and gains step-up.
   | 'projects.manage.step_up';
 
 export interface ConsoleRouteDefinition {
@@ -318,7 +315,6 @@ export function findConsoleRouteDefinitionForRequest(
  */
 export function consoleRouteRequiresFreshStepUpV1(route: ConsoleRouteDefinition): boolean {
   return (
-    route.auth.requirement === 'project.edit.step_up' ||
     route.auth.requirement === 'owner.step_up' ||
     route.auth.requirement === 'projects.manage.step_up'
   );

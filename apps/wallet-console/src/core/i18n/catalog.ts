@@ -2,7 +2,6 @@ import { accountTeamMessages } from './messages/accountTeam';
 import { apiKeysWebhooksMessages } from './messages/apiKeysWebhooks';
 import { auditObservabilityMessages } from './messages/auditObservability';
 import { billingMessages } from './messages/billing';
-import { checkoutMessages } from './messages/checkout';
 import { commonMessages } from './messages/common';
 import { derivationRootMessages } from './messages/derivationRoot';
 import { gasSponsorshipMessages } from './messages/gasSponsorship';
@@ -20,7 +19,6 @@ export const messages = {
   ...apiKeysWebhooksMessages,
   ...auditObservabilityMessages,
   ...billingMessages,
-  ...checkoutMessages,
   ...derivationRootMessages,
   ...gasSponsorshipMessages,
   ...platformBillingMessages,

@@ -7,7 +7,6 @@ export const shellMessages = {
   navOverview: { en: 'Overview', ja: '概要' },
   navAdministration: { en: 'Administration', ja: '管理' },
   navWalletOperations: { en: 'Wallet operations', ja: 'ウォレット運用' },
-  navCheckout: { en: 'Checkout', ja: 'チェックアウト' },
   navAccount: { en: 'Account', ja: 'アカウント' },
   navAdmin: { en: 'Admin', ja: '管理者' },
 
@@ -22,8 +21,6 @@ export const shellMessages = {
   navDeploymentStatus: { en: 'Deployment status', ja: 'デプロイ状況' },
   navWalletSessions: { en: 'Wallet sessions', ja: 'ウォレットセッション' },
   navWebhooks: { en: 'Webhooks', ja: 'Webhook' },
-  navCheckoutOrders: { en: 'Orders', ja: '注文' },
-  navCheckoutSettings: { en: 'Checkout settings', ja: 'チェックアウト設定' },
   navAccountSettings: { en: 'Account settings', ja: 'アカウント設定' },
   navTeamMembers: { en: 'Team members', ja: 'チームメンバー' },
   navBillingAccount: { en: 'Billing account', ja: '請求アカウント' },

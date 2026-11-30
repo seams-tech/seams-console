@@ -140,8 +140,6 @@ import {
   createTenantRootRefreshConsoleRouteV1,
   dispatchTenantRootRefreshOperationV1,
 } from '../../tenantRootCreation/consoleRoute';
-import { createCheckoutConsoleRoute } from '../../checkout/consoleRoute';
-import { checkoutOperatorClient, type CheckoutOperatorEnv } from '../../checkout/operatorClient';
 import { createD1TenantRootStepUpStoreV1 } from '../../tenantRootSecurity/stepUpStore';
 import { createD1ConsoleStepUpCredentialStoreV1 } from '../../tenantRootSecurity/stepUpCredentialStore';
 import { createConsoleStepUpRouteV1 } from '../../tenantRootSecurity/stepUpRoute';
@@ -177,7 +175,7 @@ import { tenantDeploymentPublicProjectionResponseV1 } from '../../tenantDeployme
 import type { TenantDeploymentBindingReaderV1 } from '../../tenantDeployment/types';
 import { TenantDeploymentD1ResourceIdentityV1 } from '../../tenantDeployment/deploymentResource';
 
-interface LocalD1DevEnv extends RouterAbServiceBindingEnv, CheckoutOperatorEnv {
+interface LocalD1DevEnv extends RouterAbServiceBindingEnv {
   readonly SEAMS_D1_HOME_ACCOUNT_ID: string;
   readonly SEAMS_D1_HOME_DATABASE_ID: string;
   readonly CONSOLE_DB: D1DatabaseLike;
@@ -1281,13 +1279,6 @@ async function createLocalConsoleComposition(env: LocalD1DevEnv): Promise<LocalC
       consoleStepUpRoute,
       restoreAccessRoute,
       tenantRootSecurityReadRoute,
-      createCheckoutConsoleRoute({
-        auth,
-        walletEnvironments: bundle.walletEnvironments,
-        stepUp: localTenantStepUpStore,
-        audit: bundle.audit,
-        checkout: checkoutOperatorClient(env),
-      }),
     ],
   });
   const authenticatedHandler = localHostedConsoleAuthentication(

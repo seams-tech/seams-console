@@ -8,15 +8,12 @@ import { fileURLToPath } from 'node:url';
 import { Miniflare } from 'miniflare';
 import { unstable_splitSqlQuery } from 'wrangler';
 import { isD1DatabaseLike } from '@seams/host/cloud-host';
-import { createD1ConsoleAuditService } from '../../packages/console-server-ts/src/audit/d1';
 import type { D1DatabaseLike } from '../../packages/console-server-ts/src/boundary/d1';
 import { ConsoleSessionService } from '../../packages/console-server-ts/src/boundary/session';
 import type { HostedConsoleIdentityPort } from '../../packages/wallet-console-server-ts/src/router/hostedConsoleAuth';
 import { HostedConsoleAuthHandler } from '../../packages/wallet-console-server-ts/src/router/hostedConsoleAuth';
 import { createCloudflareD1AccountServiceBundle } from '../../packages/console-server-ts/src/router/cloudflare/d1AccountServices';
 import { WalletServiceProvisioningAdapter } from '../../packages/wallet-console-server-ts/src/accountPlatform/provisioning';
-import { createCheckoutConsoleRoute } from '../../packages/wallet-console-server-ts/src/checkout/consoleRoute';
-import { checkoutOperatorClient } from '../../packages/wallet-console-server-ts/src/checkout/operatorClient';
 import { createD1ConsoleWalletEnvironmentService } from '../../packages/wallet-console-server-ts/src/environments/d1';
 import { createCloudflareConsoleRouter } from '../../packages/wallet-console-server-ts/src/router/cloudflare/createCloudflareConsoleRouter';
 import { createConsoleSessionAuthAdapter } from '../../packages/wallet-console-server-ts/src/router/cloudflare/d1StagingSession';
@@ -26,22 +23,22 @@ import { createD1TenantRootStepUpStoreV1 } from '../../packages/wallet-console-s
 import { createConsoleWebAuthnPortV1 } from '../../packages/wallet-console-server-ts/src/tenantRootSecurity/stepUpWebAuthnAdapter';
 import { createInMemoryConsoleSessionRevocationStore } from './consoleSessionRevocationStore';
 
-// The Console with its checkout, from the database to the page in the browser. Only the identity
-// provider and the checkout service are stand-ins.
+// The Console with one project, from the database to the page in the browser. Only the identity
+// provider is a stand-in.
 
-export const repository = fileURLToPath(new URL('../../', import.meta.url));
-const TOKEN_SECRET = 'isolated-checkout-session-secret';
-const COOKIE = 'checkout-session';
-const NAMESPACE = 'checkout-screens';
-const ORG = 'organisation-checkout';
-const PROJECT = 'project-checkout';
+const repository = fileURLToPath(new URL('../../', import.meta.url));
+const TOKEN_SECRET = 'isolated-console-session-secret';
+const COOKIE = 'isolated-console-session';
+const NAMESPACE = 'isolated-console';
+const ORG = 'organisation-isolated';
+const PROJECT = 'project-isolated';
 
-export function signToken(input: { payload: Record<string, unknown> }): string {
+function signToken(input: { payload: Record<string, unknown> }): string {
   const payload = Buffer.from(JSON.stringify(input.payload)).toString('base64url');
   return `${payload}.${createHmac('sha256', TOKEN_SECRET).update(payload).digest('base64url')}`;
 }
 
-export function verifyToken(token: string): { valid: boolean; payload?: unknown } {
+function verifyToken(token: string): { valid: boolean; payload?: unknown } {
   const [payload = '', signature = ''] = token.split('.');
   const expected = createHmac('sha256', TOKEN_SECRET).update(payload).digest();
   const actual = Buffer.from(signature, 'base64url');
@@ -51,7 +48,7 @@ export function verifyToken(token: string): { valid: boolean; payload?: unknown 
 }
 
 /** Applies each migration of the Console's database. */
-export async function migrateConsole(database: D1DatabaseLike): Promise<void> {
+async function migrateConsole(database: D1DatabaseLike): Promise<void> {
   const directory = path.join(
     repository,
     'packages/wallet-console-server-ts/migrations/d1-console',
@@ -63,14 +60,14 @@ export async function migrateConsole(database: D1DatabaseLike): Promise<void> {
   }
 }
 
-export async function readText(request: IncomingMessage): Promise<string> {
+async function readText(request: IncomingMessage): Promise<string> {
   let text = '';
   for await (const chunk of request) text += String(chunk);
   return text;
 }
 
 /** Serves a handler on a local port. */
-export async function serveLocal(
+async function serveLocal(
   handle: (request: IncomingMessage, response: ServerResponse) => Promise<void>,
 ): Promise<{ readonly origin: string; close(): Promise<void> }> {
   const server: Server = createServer((request, response) => {
@@ -91,8 +88,7 @@ export async function serveLocal(
   };
 }
 
-export type CheckoutMember = 'owner' | 'editor' | 'viewer';
-const emailOf = (member: string): string => `${member}@checkout.invalid`;
+const emailOf = (member: string): string => `${member}@console.invalid`;
 
 /** Signs in the member that the code names. */
 const identity: HostedConsoleIdentityPort = {
@@ -138,20 +134,15 @@ async function addPasskeyDevice(page: Page, before?: PasskeyDevice): Promise<Pas
   return { client, authenticatorId };
 }
 
-type CheckoutConsoleOptions = {
-  readonly cacheDir: string;
-  /** Null: the deployment has no checkout service. */
-  readonly service: { readonly origin: string; readonly token: string } | null;
-};
+export type IsolatedConsole = Awaited<ReturnType<typeof openIsolatedConsole>>;
 
-export type CheckoutConsole = Awaited<ReturnType<typeof openCheckoutConsole>>;
-
-export async function openCheckoutConsole({ cacheDir, service }: CheckoutConsoleOptions) {
+/** The Console with one project, whose owner enabled the Wallet service. */
+export async function openIsolatedConsole({ cacheDir }: { readonly cacheDir: string }) {
   const runtime = new Miniflare({
     modules: true,
-    script: 'export default { fetch() { return new Response("Checkout screens"); } };',
+    script: 'export default { fetch() { return new Response("Isolated Console"); } };',
     compatibilityDate: '2026-04-17',
-    d1Databases: { CONSOLE_DB: 'checkout-screens' },
+    d1Databases: { CONSOLE_DB: 'isolated-console' },
   });
   const database = await runtime.getD1Database('CONSOLE_DB');
   if (!isD1DatabaseLike(database)) throw new Error('The D1 binding is unavailable');
@@ -167,7 +158,6 @@ export async function openCheckoutConsole({ cacheDir, service }: CheckoutConsole
     namespace: NAMESPACE,
     ensureSchema: true,
   });
-  const audit = await createD1ConsoleAuditService({ database, namespace: NAMESPACE });
   const session = new ConsoleSessionService({
     jwt: {
       signToken: ({ payload }) => {
@@ -198,9 +188,9 @@ export async function openCheckoutConsole({ cacheDir, service }: CheckoutConsole
       orgId: null,
       projectId: null,
     },
-    { id: ORG, name: 'Checkout shop' },
+    { id: ORG, name: 'Isolated console' },
   );
-  await core.orgProjects.createProject(owner, { id: PROJECT, name: 'Shop' });
+  await core.orgProjects.createProject(owner, { id: PROJECT, name: 'Project' });
 
   // The page and the Console's API have one origin, as in a deployment.
   let handler: HostedConsoleAuthHandler | null = null;
@@ -254,7 +244,6 @@ export async function openCheckoutConsole({ cacheDir, service }: CheckoutConsole
       'import.meta.env.VITE_SITE_ORIGIN': 'window.location.origin',
       'import.meta.env.VITE_CONSOLE_BASE_URL': 'window.location.origin',
       'import.meta.env.VITE_RELAYER_URL': 'window.location.origin',
-      'import.meta.env.VITE_DASHBOARD_CHECKOUT_ENABLED': JSON.stringify('true'),
       'import.meta.env.VITE_DASHBOARD_DERIVATION_ROOT_ENABLED': JSON.stringify('true'),
     },
   });
@@ -276,17 +265,6 @@ export async function openCheckoutConsole({ cacheDir, service }: CheckoutConsole
       expectedOrigin: appOrigin,
     }),
   });
-  const checkoutRoute = createCheckoutConsoleRoute({
-    auth,
-    walletEnvironments,
-    stepUp,
-    audit,
-    checkout: checkoutOperatorClient(
-      service
-        ? { CHECKOUT_SERVICE_ORIGIN: service.origin, CHECKOUT_OPERATOR_TOKEN: service.token }
-        : {},
-    ),
-  });
   const router = createCloudflareConsoleRouter({
     auth,
     session,
@@ -299,7 +277,7 @@ export async function openCheckoutConsole({ cacheDir, service }: CheckoutConsole
     audit: core.audit,
     walletEnvironments,
     walletProvisioning: new WalletServiceProvisioningAdapter({
-      deploymentId: 'checkout-screens',
+      deploymentId: 'isolated-console',
       namespace: NAMESPACE,
       environments: walletEnvironments,
       billing: core.billing,
@@ -309,9 +287,7 @@ export async function openCheckoutConsole({ cacheDir, service }: CheckoutConsole
   });
   handler = new HostedConsoleAuthHandler({
     handler: async (request, env, context) =>
-      (await stepUpRoute(request)) ??
-      (await checkoutRoute(request)) ??
-      (await router(request, env, context)),
+      (await stepUpRoute(request)) ?? (await router(request, env, context)),
     audit: core.audit,
     identity,
     recordVerifiedGoogleIdentity: async () => undefined,
@@ -319,7 +295,7 @@ export async function openCheckoutConsole({ cacheDir, service }: CheckoutConsole
       google: { configured: false },
       github: {
         configured: true,
-        clientId: 'isolated-checkout-console',
+        clientId: 'isolated-console',
         callbackUrl: `${appOrigin}/dashboard/login`,
       },
     },
@@ -331,7 +307,7 @@ export async function openCheckoutConsole({ cacheDir, service }: CheckoutConsole
 
   /** Signs a member in, as the page does after the identity provider. */
   async function signIn(
-    member: CheckoutMember,
+    member: string,
   ): Promise<{ readonly token: string; readonly enrollmentProof: string }> {
     const response = await fetch(`${appOrigin}/console/auth/github`, {
       method: 'POST',
@@ -350,36 +326,17 @@ export async function openCheckoutConsole({ cacheDir, service }: CheckoutConsole
   const enabled = await fetch(`${appOrigin}/console/projects/${PROJECT}/services/wallet/enable`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', cookie: `${COOKIE}=${token}` },
-    body: JSON.stringify({ operationId: 'enable-checkout-shop', desiredRevision: 1 }),
+    body: JSON.stringify({ operationId: 'enable-isolated-console', desiredRevision: 1 }),
   });
   if (!enabled.ok) throw new Error(`The Wallet service did not start: ${await enabled.text()}`);
   const environment = `${PROJECT}:dev`;
 
-  for (const member of ['editor', 'viewer'] as const) {
-    const { invitation, token: secret } = await invite(member);
-    await core.organizationAccess.acceptInvitation(
-      { userId: member, verifiedEmail: emailOf(member) },
-      invitation.id,
-      { token: secret },
-    );
-  }
-
-  async function invite(member: 'editor' | 'viewer') {
-    const made = await core.organizationAccess.invite(owner, {
-      email: emailOf(member),
-      role: 'MEMBER',
-      projectAccess: [{ projectId: PROJECT, accessLevel: member }],
-    });
-    return { invitation: made.invitation, token: made.token };
-  }
-
-  const devices = new Map<CheckoutMember, PasskeyDevice>();
+  const devices = new Map<string, PasskeyDevice>();
 
   return {
     origin: appOrigin,
     environment,
-    signIn,
-    /** The address of a page, with the shop's project and environment selected. */
+    /** The address of a page, with the project and environment selected. */
     href(pathname: string): string {
       const url = new URL(pathname, appOrigin);
       url.searchParams.set('db_org', ORG);
@@ -388,7 +345,7 @@ export async function openCheckoutConsole({ cacheDir, service }: CheckoutConsole
       return url.href;
     },
     /** A page of this member: signed in, with the member's passkey device, which approves. */
-    async openAs(context: BrowserContext, member: CheckoutMember): Promise<Page> {
+    async openAs(context: BrowserContext, member: string): Promise<Page> {
       const { token: cookie, enrollmentProof } = await signIn(member);
       await context.addCookies([
         { name: COOKIE, value: cookie, url: appOrigin, httpOnly: true, sameSite: 'Lax' },
@@ -400,7 +357,6 @@ export async function openCheckoutConsole({ cacheDir, service }: CheckoutConsole
       devices.set(member, await addPasskeyDevice(page, devices.get(member)));
       return page;
     },
-    auditEvents: () => audit.listEvents(owner, { limit: 100 }),
     async close(): Promise<void> {
       await frontend.close();
       await api.close();
