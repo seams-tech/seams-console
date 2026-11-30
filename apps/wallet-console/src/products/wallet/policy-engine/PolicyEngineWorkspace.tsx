@@ -43,6 +43,7 @@ import {
 import { useSessionDraft } from '@core/dashboard/drafts/useSessionDraft';
 import type { DashboardDraftIdentity } from '@core/dashboard/drafts/sessionDraftStore';
 import { useDashboardSelectedContext } from '@core/dashboard/selectedContext';
+import { useWalletRequestScope } from '../consoleWalletHttp';
 import {
   createDashboardPolicy,
   deleteDashboardPolicy,
@@ -685,6 +686,7 @@ function readPolicyEngineRouteSelection(): {
 export function PolicyEnginePage(): React.JSX.Element {
   const session = useDashboardConsoleSession();
   const selectedContext = useDashboardSelectedContext();
+  const scope = useWalletRequestScope();
   const { go } = useSiteRouter();
   const [requestedPolicyId, setRequestedPolicyId] = React.useState<string>(
     () => readPolicyEngineRouteSelection().policyId,
@@ -928,7 +930,7 @@ export function PolicyEnginePage(): React.JSX.Element {
     setPolicyVersionsLoading(true);
     setPolicyVersionsErrorMessage('');
     setActivePolicyVersions([]);
-    listDashboardPolicyVersions(policyId)
+    listDashboardPolicyVersions(scope, policyId)
       .then((versions) => {
         if (cancelled) return;
         setActivePolicyVersions(versions);
@@ -945,7 +947,7 @@ export function PolicyEnginePage(): React.JSX.Element {
     return () => {
       cancelled = true;
     };
-  }, [policyVersionsTargetId]);
+  }, [policyVersionsTargetId, scope]);
 
   const loadPolicies = React.useCallback(async (): Promise<void> => {
     if (!session.claims) {
@@ -957,7 +959,7 @@ export function PolicyEnginePage(): React.JSX.Element {
     setPoliciesLoading(true);
     setPoliciesErrorMessage('');
     try {
-      const rows = await listDashboardPolicies({ kind: 'TRANSACTION' });
+      const rows = await listDashboardPolicies(scope, { kind: 'TRANSACTION' });
       setPolicies([...rows].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)));
     } catch (error: unknown) {
       setPolicies([]);
@@ -965,7 +967,7 @@ export function PolicyEnginePage(): React.JSX.Element {
     } finally {
       setPoliciesLoading(false);
     }
-  }, [session.claims, session.errorMessage]);
+  }, [scope, session.claims, session.errorMessage]);
 
   const loadAssignments = React.useCallback(async (): Promise<void> => {
     if (!session.claims) {
@@ -987,7 +989,7 @@ export function PolicyEnginePage(): React.JSX.Element {
 
       await Promise.all(
         targets.map(async (target) => {
-          const rows = await listDashboardPolicyAssignments(target);
+          const rows = await listDashboardPolicyAssignments(scope, target);
           nextAssignments[target.scopeType] =
             [...rows].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0] || null;
         }),
@@ -996,7 +998,7 @@ export function PolicyEnginePage(): React.JSX.Element {
     } catch {
       setAssignmentsByScope(EMPTY_ASSIGNMENTS);
     }
-  }, [environmentScopeId, orgScopeId, projectScopeId, session.claims]);
+  }, [environmentScopeId, orgScopeId, projectScopeId, scope, session.claims]);
 
   const loadCoverage = React.useCallback(async (): Promise<void> => {
     if (!session.claims) {
@@ -1008,7 +1010,7 @@ export function PolicyEnginePage(): React.JSX.Element {
     setCoverageLoading(true);
     setCoverageErrorMessage('');
     try {
-      const next = await getDashboardPolicyCoverage({
+      const next = await getDashboardPolicyCoverage(scope, {
         ...(projectScopeId ? { projectId: projectScopeId } : {}),
         ...(environmentScopeId ? { environmentId: environmentScopeId } : {}),
       });
@@ -1019,7 +1021,7 @@ export function PolicyEnginePage(): React.JSX.Element {
     } finally {
       setCoverageLoading(false);
     }
-  }, [environmentScopeId, projectScopeId, session.claims, session.errorMessage]);
+  }, [environmentScopeId, projectScopeId, scope, session.claims, session.errorMessage]);
 
   const loadWallets = React.useCallback(async (): Promise<void> => {
     if (!session.claims) {
@@ -1031,7 +1033,7 @@ export function PolicyEnginePage(): React.JSX.Element {
     setWalletsLoading(true);
     setWalletsErrorMessage('');
     try {
-      const page = await listDashboardWallets({
+      const page = await listDashboardWallets(scope, {
         limit: 25,
         ...(projectScopeId ? { projectId: projectScopeId } : {}),
         ...(environmentScopeId ? { environmentId: environmentScopeId } : {}),
@@ -1043,7 +1045,7 @@ export function PolicyEnginePage(): React.JSX.Element {
     } finally {
       setWalletsLoading(false);
     }
-  }, [environmentScopeId, projectScopeId, session.claims, session.errorMessage]);
+  }, [environmentScopeId, projectScopeId, scope, session.claims, session.errorMessage]);
 
   const loadApprovals = React.useCallback(async (): Promise<void> => {
     if (!session.claims) {
@@ -1055,7 +1057,7 @@ export function PolicyEnginePage(): React.JSX.Element {
     setApprovalsLoading(true);
     setApprovalsErrorMessage('');
     try {
-      const rows = await listDashboardApprovals({
+      const rows = await listDashboardApprovals(scope, {
         operationType: 'POLICY_PUBLISH',
         ...(projectScopeId ? { projectId: projectScopeId } : {}),
         ...(environmentScopeId ? { environmentId: environmentScopeId } : {}),
@@ -1067,7 +1069,7 @@ export function PolicyEnginePage(): React.JSX.Element {
     } finally {
       setApprovalsLoading(false);
     }
-  }, [environmentScopeId, projectScopeId, session.claims, session.errorMessage]);
+  }, [environmentScopeId, projectScopeId, scope, session.claims, session.errorMessage]);
 
   const refreshWorkspace = React.useCallback(() => {
     void Promise.all([
@@ -1304,7 +1306,7 @@ export function PolicyEnginePage(): React.JSX.Element {
 
         const policy =
           creatingNewPolicy || !selectedPolicyId
-            ? await createDashboardPolicy({
+            ? await createDashboardPolicy(scope, {
                 name: trimmedName,
                 rules: nextRules,
                 assignment:
@@ -1318,7 +1320,7 @@ export function PolicyEnginePage(): React.JSX.Element {
                         scopeId: currentContextScopeId,
                       },
               })
-            : await updateDashboardPolicy({
+            : await updateDashboardPolicy(scope, {
                 policyId: selectedPolicyId,
                 name: trimmedName,
                 rules: nextRules,
@@ -1349,6 +1351,7 @@ export function PolicyEnginePage(): React.JSX.Element {
       loadPolicies,
       policyCreateMode,
       policyEditorForm,
+      scope,
       selectedPolicyId,
       session.claims,
       session.errorMessage,
@@ -1371,7 +1374,7 @@ export function PolicyEnginePage(): React.JSX.Element {
     setMutationBusy('delete');
     setMutationErrorMessage('');
     try {
-      const deleted = await deleteDashboardPolicy({ policyId: selectedPolicyId });
+      const deleted = await deleteDashboardPolicy(scope, { policyId: selectedPolicyId });
       if (deleted.removed) {
         toast.success(t('policyDeleted', { id: selectedPolicyId }));
       }
@@ -1388,6 +1391,7 @@ export function PolicyEnginePage(): React.JSX.Element {
     loadAssignments,
     loadCoverage,
     loadPolicies,
+    scope,
     selectedPolicyId,
     session.claims,
     session.errorMessage,
@@ -1410,7 +1414,7 @@ export function PolicyEnginePage(): React.JSX.Element {
     setMutationBusy('publish');
     setMutationErrorMessage('');
     try {
-      const published = await publishDashboardPolicy({
+      const published = await publishDashboardPolicy(scope, {
         policyId: selectedPolicyId,
         ...(selectedApprovalId ? { approvalId: selectedApprovalId } : {}),
       });
@@ -1426,6 +1430,7 @@ export function PolicyEnginePage(): React.JSX.Element {
     canMutatePolicies,
     loadApprovals,
     loadPolicies,
+    scope,
     selectedApprovalId,
     selectedPolicyId,
     session.claims,
@@ -1454,7 +1459,7 @@ export function PolicyEnginePage(): React.JSX.Element {
     setMutationBusy('approval-create');
     setMutationErrorMessage('');
     try {
-      const approval = await createDashboardApproval({
+      const approval = await createDashboardApproval(scope, {
         operationType: 'POLICY_PUBLISH',
         reason,
         ...(projectScopeId ? { projectId: projectScopeId } : {}),
@@ -1481,6 +1486,7 @@ export function PolicyEnginePage(): React.JSX.Element {
     environmentScopeId,
     loadApprovals,
     projectScopeId,
+    scope,
     selectedApprovalId,
     selectedPolicy,
     selectedPolicyId,
@@ -1497,7 +1503,7 @@ export function PolicyEnginePage(): React.JSX.Element {
       setMutationBusy(`approve:${approval.id}`);
       setMutationErrorMessage('');
       try {
-        const updated = await approveDashboardApproval({
+        const updated = await approveDashboardApproval(scope, {
           approvalId: approval.id,
           reason: String(approvalDecisionReason || '').trim() || 'Approved in policy engine.',
         });
@@ -1510,7 +1516,7 @@ export function PolicyEnginePage(): React.JSX.Element {
         setMutationBusy('');
       }
     },
-    [approvalDecisionReason, canMutatePolicies, loadApprovals],
+    [approvalDecisionReason, canMutatePolicies, loadApprovals, scope],
   );
 
   const rejectRequest = React.useCallback(
@@ -1522,7 +1528,7 @@ export function PolicyEnginePage(): React.JSX.Element {
       setMutationBusy(`reject:${approval.id}`);
       setMutationErrorMessage('');
       try {
-        const updated = await rejectDashboardApproval({
+        const updated = await rejectDashboardApproval(scope, {
           approvalId: approval.id,
           reason: String(approvalDecisionReason || '').trim() || 'Rejected in policy engine.',
         });
@@ -1535,7 +1541,7 @@ export function PolicyEnginePage(): React.JSX.Element {
         setMutationBusy('');
       }
     },
-    [approvalDecisionReason, canMutatePolicies, loadApprovals, selectedApprovalId],
+    [approvalDecisionReason, canMutatePolicies, loadApprovals, scope, selectedApprovalId],
   );
 
   const runSimulation = React.useCallback(async () => {
@@ -1552,7 +1558,7 @@ export function PolicyEnginePage(): React.JSX.Element {
         simulationAmountMinor,
         t('policySimulationAmount'),
       );
-      const result = await simulateDashboardPolicy({
+      const result = await simulateDashboardPolicy(scope, {
         policyId: selectedPolicyId,
         action: simulationAction,
         ...(simulationChain ? { chain: simulationChain } : {}),
@@ -1569,6 +1575,7 @@ export function PolicyEnginePage(): React.JSX.Element {
       setSimulationBusy(false);
     }
   }, [
+    scope,
     selectedPolicyId,
     simulationAction,
     simulationAmountMinor,

@@ -23,10 +23,10 @@ import {
   CheckoutRequestError,
   endCheckoutReview,
   readCheckoutOrder,
-  useCheckoutScope,
   type CheckoutOrderDetail,
   type CheckoutUnexpectedPayment,
 } from './consoleCheckoutApi';
+import { useWalletRequestScope } from '../consoleWalletHttp';
 import { RefundPanel } from './RefundPanel';
 
 type DetailState =
@@ -71,7 +71,7 @@ function ReviewNotice(props: {
   readonly onChanged: () => Promise<void>;
 }): React.JSX.Element {
   const { detail, canEdit, onChanged } = props;
-  const scope = useCheckoutScope();
+  const scope = useWalletRequestScope();
   const [ending, setEnding] = React.useState(false);
   const [error, setError] = React.useState('');
 
@@ -145,7 +145,7 @@ export function OrderDetail(props: {
   const session = useDashboardConsoleSession();
   const { project } = useDashboardSelectedContext();
   const canEdit = canDashboardEditProject(session.claims, project);
-  const scope = useCheckoutScope();
+  const scope = useWalletRequestScope();
   const [state, setState] = React.useState<DetailState>({ kind: 'loading' });
   const lastRead = React.useRef(0);
 

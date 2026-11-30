@@ -23,11 +23,11 @@ import {
   CheckoutRequestError,
   decideCheckoutRefund,
   refundCheckoutOrder,
-  useCheckoutScope,
   type CheckoutOrder,
   type CheckoutOrderDetail,
   type CheckoutRefund,
 } from './consoleCheckoutApi';
+import { useWalletRequestScope } from '../consoleWalletHttp';
 
 function refundError(error: unknown): string {
   if (error instanceof CheckoutRequestError && error.outcomeUnknown) {
@@ -55,7 +55,7 @@ function RefundForm(props: {
 }): React.JSX.Element {
   const { order, left, onChanged } = props;
   const { currency } = order;
-  const scope = useCheckoutScope();
+  const scope = useWalletRequestScope();
   const [amount, setAmount] = React.useState('');
   const [reference, setReference] = React.useState('');
   const [error, setError] = React.useState('');
@@ -149,7 +149,7 @@ function DecideModal(props: {
 }): React.JSX.Element {
   const { order, refund, onClose, onChanged } = props;
   const titleId = React.useId();
-  const scope = useCheckoutScope();
+  const scope = useWalletRequestScope();
   const [state, setState] = React.useState<(typeof RESULTS)[number] | null>(null);
   const [error, setError] = React.useState('');
   const [sending, setSending] = React.useState(false);
@@ -255,7 +255,7 @@ function RefundRow(props: {
   readonly onChanged: () => Promise<void>;
 }): React.JSX.Element {
   const { order, refund, canDecide, canEdit, onChanged } = props;
-  const scope = useCheckoutScope();
+  const scope = useWalletRequestScope();
   const [sending, setSending] = React.useState(false);
   const [deciding, setDeciding] = React.useState(false);
   const [error, setError] = React.useState('');

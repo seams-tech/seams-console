@@ -255,6 +255,7 @@ export async function openCheckoutConsole({ cacheDir, service }: CheckoutConsole
       'import.meta.env.VITE_CONSOLE_BASE_URL': 'window.location.origin',
       'import.meta.env.VITE_RELAYER_URL': 'window.location.origin',
       'import.meta.env.VITE_DASHBOARD_CHECKOUT_ENABLED': JSON.stringify('true'),
+      'import.meta.env.VITE_DASHBOARD_DERIVATION_ROOT_ENABLED': JSON.stringify('true'),
     },
   });
   await frontend.listen();

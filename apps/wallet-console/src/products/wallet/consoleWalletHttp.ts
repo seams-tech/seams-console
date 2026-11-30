@@ -1,21 +1,30 @@
+import React from 'react';
 import { fetchConsoleEndpoint, requireConsoleBaseUrl } from '@core/dashboard/consoleHttp';
-import { readPersistedDashboardSelectedContext } from '@core/dashboard/useDashboardUiPreferences';
+import { useDashboardSelectedContext } from '@core/dashboard/selectedContext';
 
-/** The project and environment that a request names. */
+/**
+ * The project and environment that a request names. The Console serves the request from the lane
+ * of that environment, and checks the member's access to that project.
+ */
 export type WalletRequestScope = { readonly projectId: string; readonly environmentId: string };
 
-/** The selection that the dashboard stored last. Each tab stores it, so another tab can change it. */
-function storedScope(): WalletRequestScope {
-  const selected = readPersistedDashboardSelectedContext();
-  return {
-    projectId: selected.project?.trim() ?? '',
-    environmentId: selected.environment?.trim() ?? '',
-  };
+/**
+ * The scope of the page. The dashboard stores its selection for all tabs, so another tab can
+ * change the stored one; the page keeps its own, and the dashboard mounts it again on a change.
+ */
+export function useWalletRequestScope(): WalletRequestScope {
+  const { project, environment } = useDashboardSelectedContext();
+  return React.useMemo(
+    () => ({ projectId: project, environmentId: environment }),
+    [project, environment],
+  );
 }
 
-function walletHeaders(json: boolean, { projectId, environmentId }: WalletRequestScope): Headers {
+function walletHeaders(json: boolean, scope: WalletRequestScope): Headers {
   const headers = new Headers({ Accept: 'application/json' });
   if (json) headers.set('Content-Type', 'application/json');
+  const projectId = scope.projectId.trim();
+  const environmentId = scope.environmentId.trim();
   if (projectId && environmentId) {
     headers.set('X-Console-Project-Id', projectId);
     headers.set('X-Console-Environment-Id', environmentId);
@@ -23,31 +32,24 @@ function walletHeaders(json: boolean, { projectId, environmentId }: WalletReques
   return headers;
 }
 
-export function buildWalletAcceptHeaders(): HeadersInit {
-  return walletHeaders(false, storedScope());
-}
-
-export function buildWalletJsonHeaders(): HeadersInit {
-  return walletHeaders(true, storedScope());
-}
-
 type WalletConsoleRequest = {
-  readonly method: 'GET' | 'POST' | 'PUT';
+  readonly method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
   readonly path: string;
   readonly body?: unknown;
   /** Names the request in the message of a network fault. */
   readonly operation: string;
-  /** The environment of the page that sends the request. Without it, the stored selection. */
-  readonly scope?: WalletRequestScope;
+  readonly scope: WalletRequestScope;
+  readonly signal?: AbortSignal;
 };
 
-/** One request of the selected environment, with the Console session. */
+/** One Wallet request with the Console session, for the environment of its scope. */
 export async function fetchWalletConsole({
   method,
   path,
   body,
   operation,
-  scope = storedScope(),
+  scope,
+  signal,
 }: WalletConsoleRequest): Promise<Response> {
   const baseUrl = requireConsoleBaseUrl();
   return fetchConsoleEndpoint(
@@ -57,6 +59,7 @@ export async function fetchWalletConsole({
       headers: walletHeaders(body !== undefined, scope),
       credentials: 'include',
       cache: 'no-store',
+      ...(signal ? { signal } : {}),
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     },
     { baseUrl, path, operation },

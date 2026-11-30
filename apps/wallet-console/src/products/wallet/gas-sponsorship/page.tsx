@@ -38,6 +38,7 @@ import {
 import { useSessionDraft } from '@core/dashboard/drafts/useSessionDraft';
 import type { DashboardDraftIdentity } from '@core/dashboard/drafts/sessionDraftStore';
 import { useDashboardSelectedContext } from '@core/dashboard/selectedContext';
+import { useWalletRequestScope } from '../consoleWalletHttp';
 import {
   BillingMetricsGrid,
   type BillingMetric,
@@ -1159,6 +1160,7 @@ export function GasSponsorshipPage(): React.JSX.Element {
   const { go } = useSiteRouter();
   const session = useDashboardConsoleSession();
   const selectedContext = useDashboardSelectedContext();
+  const scope = useWalletRequestScope();
   const selectedOrgId = normalizeString(
     selectedContext.organization || session.claims?.orgId || '',
   );
@@ -1399,12 +1401,12 @@ export function GasSponsorshipPage(): React.JSX.Element {
     setReconciliationError('');
     Promise.allSettled([
       getDashboardBillingOverview(),
-      listDashboardSponsoredExecutionHistory({
+      listDashboardSponsoredExecutionHistory(scope, {
         environmentId: selectedEnvironmentId,
         limit: 12,
         lookbackDays: 90,
       }),
-      listDashboardSponsoredExecutionReconciliation({
+      listDashboardSponsoredExecutionReconciliation(scope, {
         environmentId: selectedEnvironmentId,
         limit: 12,
         lookbackDays: 90,
@@ -1450,7 +1452,7 @@ export function GasSponsorshipPage(): React.JSX.Element {
     return () => {
       cancelled = true;
     };
-  }, [selectedEnvironmentId, session.claims, session.errorMessage]);
+  }, [scope, selectedEnvironmentId, session.claims, session.errorMessage]);
 
   // Awaitable so mutation handlers can `await loadGasPolicies()` and have the
   // list reflect the change before they finish; a monotonic request id ensures
@@ -1472,7 +1474,7 @@ export function GasSponsorshipPage(): React.JSX.Element {
     setLoading(true);
     setErrorMessage('');
     try {
-      const rows = await listDashboardGasSponsorshipPolicies(query);
+      const rows = await listDashboardGasSponsorshipPolicies(scope, query);
       if (loadRequestRef.current !== requestId) return;
       setGasPolicies([...rows].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)));
     } catch (error: unknown) {
@@ -1482,7 +1484,7 @@ export function GasSponsorshipPage(): React.JSX.Element {
     } finally {
       if (loadRequestRef.current === requestId) setLoading(false);
     }
-  }, [selectedEnvironmentId, selectedProjectId, session.claims, session.errorMessage]);
+  }, [scope, selectedEnvironmentId, selectedProjectId, session.claims, session.errorMessage]);
 
   React.useEffect(() => {
     if (session.loading) {
@@ -1784,10 +1786,10 @@ export function GasSponsorshipPage(): React.JSX.Element {
       try {
         const request = buildGasSponsorshipRequest(form, selectedEnvironmentNetworkClass);
         if (editingPolicyId) {
-          await updateDashboardGasSponsorshipPolicy(editingPolicyId, request);
+          await updateDashboardGasSponsorshipPolicy(scope, editingPolicyId, request);
           toast.success(t('gasPolicyUpdated'));
         } else {
-          await createDashboardGasSponsorshipPolicy(request);
+          await createDashboardGasSponsorshipPolicy(scope, request);
           toast.success(t('gasPolicyCreated'));
         }
         await loadGasPolicies();
@@ -1806,6 +1808,7 @@ export function GasSponsorshipPage(): React.JSX.Element {
       clearDraft,
       loadGasPolicies,
       onResetForm,
+      scope,
       selectedEnvironmentNetworkClass,
       session.claims,
       session.errorMessage,
@@ -1852,7 +1855,7 @@ export function GasSponsorshipPage(): React.JSX.Element {
       setMutationError('');
       try {
         const enabled = !isGasSponsorshipPolicyEnabled(policy);
-        await setDashboardGasSponsorshipPolicyEnabled(policy.id, enabled);
+        await setDashboardGasSponsorshipPolicyEnabled(scope, policy.id, enabled);
         await loadGasPolicies();
         toast.success(
           t(enabled ? 'gasToastEnabled' : 'gasToastDisabled', { name: policy.name || policy.id }),
@@ -1863,7 +1866,7 @@ export function GasSponsorshipPage(): React.JSX.Element {
         setMutating(false);
       }
     },
-    [canMutatePolicy, loadGasPolicies, session.claims, session.errorMessage],
+    [canMutatePolicy, loadGasPolicies, scope, session.claims, session.errorMessage],
   );
 
   const onDeletePolicy = React.useCallback(
@@ -1885,7 +1888,7 @@ export function GasSponsorshipPage(): React.JSX.Element {
       setMutating(true);
       setMutationError('');
       try {
-        await deleteDashboardGasSponsorshipPolicy(policy.id);
+        await deleteDashboardGasSponsorshipPolicy(scope, policy.id);
         await loadGasPolicies();
         toast.success(t('gasToastDeleted', { name: policy.name || policy.id }));
       } catch (error: unknown) {
@@ -1894,7 +1897,7 @@ export function GasSponsorshipPage(): React.JSX.Element {
         setMutating(false);
       }
     },
-    [canMutatePolicy, loadGasPolicies, session.claims, session.errorMessage],
+    [canMutatePolicy, loadGasPolicies, scope, session.claims, session.errorMessage],
   );
 
   const gasBalanceMetrics = React.useMemo<BillingMetric[]>(() => {

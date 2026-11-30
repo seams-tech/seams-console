@@ -1,11 +1,6 @@
-import {
-  consoleErrorMessage,
-  fetchConsoleEndpoint,
-  parseConsoleJson,
-  requireConsoleBaseUrl,
-} from '@core/dashboard/consoleHttp';
+import { consoleErrorMessage, parseConsoleJson } from '@core/dashboard/consoleHttp';
 import { decodeConsoleEnum } from '@core/dashboard/consoleDecode';
-import { buildWalletAcceptHeaders, buildWalletJsonHeaders } from '../consoleWalletHttp';
+import { fetchWalletConsole, type WalletRequestScope } from '../consoleWalletHttp';
 
 export type DashboardConsoleApprovalOperationType = 'POLICY_PUBLISH' | 'KEY_EXPORT';
 
@@ -139,32 +134,26 @@ function decodeApproval(raw: unknown): DashboardConsoleApprovalRequest | null {
   };
 }
 
-export async function listDashboardApprovals(input?: {
-  status?: DashboardConsoleApprovalStatus;
-  operationType?: DashboardConsoleApprovalOperationType;
-  projectId?: string;
-  environmentId?: string;
-}): Promise<DashboardConsoleApprovalRequest[]> {
-  const base = requireConsoleBaseUrl();
-  const url = new URL('/console/approvals', base);
-  if (input?.status) url.searchParams.set('status', input.status);
-  if (input?.operationType) url.searchParams.set('operationType', input.operationType);
-  if (input?.projectId) url.searchParams.set('projectId', input.projectId);
-  if (input?.environmentId) url.searchParams.set('environmentId', input.environmentId);
-  const response = await fetchConsoleEndpoint(
-    url.toString(),
-    {
-      method: 'GET',
-      headers: buildWalletAcceptHeaders(),
-      credentials: 'include',
-      cache: 'no-store',
-    },
-    {
-      baseUrl: base,
-      path: `${url.pathname}${url.search}`,
-      operation: 'Approvals request',
-    },
-  );
+export async function listDashboardApprovals(
+  scope: WalletRequestScope,
+  input?: {
+    status?: DashboardConsoleApprovalStatus;
+    operationType?: DashboardConsoleApprovalOperationType;
+    projectId?: string;
+    environmentId?: string;
+  },
+): Promise<DashboardConsoleApprovalRequest[]> {
+  const search = new URLSearchParams();
+  if (input?.status) search.set('status', input.status);
+  if (input?.operationType) search.set('operationType', input.operationType);
+  if (input?.projectId) search.set('projectId', input.projectId);
+  if (input?.environmentId) search.set('environmentId', input.environmentId);
+  const response = await fetchWalletConsole({
+    method: 'GET',
+    path: `/console/approvals${search.size > 0 ? `?${search.toString()}` : ''}`,
+    operation: 'Approvals request',
+    scope,
+  });
   const body = (await parseConsoleJson(response)) as ConsoleApprovalsListResponse | null;
   if (!response.ok || body?.ok !== true) {
     throw new Error(consoleErrorMessage(response, body, 'Approvals request failed'));
@@ -175,32 +164,26 @@ export async function listDashboardApprovals(input?: {
     .filter((entry): entry is DashboardConsoleApprovalRequest => entry !== null);
 }
 
-export async function createDashboardApproval(input: {
-  id?: string;
-  operationType: DashboardConsoleApprovalOperationType;
-  reason: string;
-  projectId?: string;
-  environmentId?: string;
-  resourceType?: string;
-  resourceId?: string;
-  metadata?: Record<string, unknown>;
-}): Promise<DashboardConsoleApprovalRequest> {
-  const base = requireConsoleBaseUrl();
-  const response = await fetchConsoleEndpoint(
-    `${base}/console/approvals`,
-    {
-      method: 'POST',
-      headers: buildWalletJsonHeaders(),
-      credentials: 'include',
-      cache: 'no-store',
-      body: JSON.stringify(input),
-    },
-    {
-      baseUrl: base,
-      path: '/console/approvals',
-      operation: 'Create approval request',
-    },
-  );
+export async function createDashboardApproval(
+  scope: WalletRequestScope,
+  input: {
+    id?: string;
+    operationType: DashboardConsoleApprovalOperationType;
+    reason: string;
+    projectId?: string;
+    environmentId?: string;
+    resourceType?: string;
+    resourceId?: string;
+    metadata?: Record<string, unknown>;
+  },
+): Promise<DashboardConsoleApprovalRequest> {
+  const response = await fetchWalletConsole({
+    method: 'POST',
+    path: '/console/approvals',
+    body: input,
+    operation: 'Create approval request',
+    scope,
+  });
   const body = (await parseConsoleJson(response)) as ConsoleApprovalsMutationResponse | null;
   if (!response.ok || body?.ok !== true) {
     throw new Error(consoleErrorMessage(response, body, 'Create approval request failed'));
@@ -210,31 +193,25 @@ export async function createDashboardApproval(input: {
   return approval;
 }
 
-export async function approveDashboardApproval(input: {
-  approvalId: string;
-  reason: string;
-}): Promise<DashboardConsoleApprovalRequest> {
+export async function approveDashboardApproval(
+  scope: WalletRequestScope,
+  input: {
+    approvalId: string;
+    reason: string;
+  },
+): Promise<DashboardConsoleApprovalRequest> {
   const approvalId = normalizeString(input.approvalId);
   if (!approvalId) throw new Error('Approval request id is required');
-  const base = requireConsoleBaseUrl();
   const approvePath = `/console/approvals/${encodeURIComponent(approvalId)}/approve`;
-  const response = await fetchConsoleEndpoint(
-    `${base}${approvePath}`,
-    {
-      method: 'POST',
-      headers: buildWalletJsonHeaders(),
-      credentials: 'include',
-      cache: 'no-store',
-      body: JSON.stringify({
-        reason: input.reason,
-      }),
+  const response = await fetchWalletConsole({
+    method: 'POST',
+    path: approvePath,
+    body: {
+      reason: input.reason,
     },
-    {
-      baseUrl: base,
-      path: approvePath,
-      operation: 'Approve request',
-    },
-  );
+    operation: 'Approve request',
+    scope,
+  });
   const body = (await parseConsoleJson(response)) as ConsoleApprovalsMutationResponse | null;
   if (!response.ok || body?.ok !== true) {
     throw new Error(consoleErrorMessage(response, body, 'Approve request failed'));
@@ -244,31 +221,25 @@ export async function approveDashboardApproval(input: {
   return approval;
 }
 
-export async function rejectDashboardApproval(input: {
-  approvalId: string;
-  reason: string;
-}): Promise<DashboardConsoleApprovalRequest> {
+export async function rejectDashboardApproval(
+  scope: WalletRequestScope,
+  input: {
+    approvalId: string;
+    reason: string;
+  },
+): Promise<DashboardConsoleApprovalRequest> {
   const approvalId = normalizeString(input.approvalId);
   if (!approvalId) throw new Error('Approval request id is required');
-  const base = requireConsoleBaseUrl();
   const rejectPath = `/console/approvals/${encodeURIComponent(approvalId)}/reject`;
-  const response = await fetchConsoleEndpoint(
-    `${base}${rejectPath}`,
-    {
-      method: 'POST',
-      headers: buildWalletJsonHeaders(),
-      credentials: 'include',
-      cache: 'no-store',
-      body: JSON.stringify({
-        reason: input.reason,
-      }),
+  const response = await fetchWalletConsole({
+    method: 'POST',
+    path: rejectPath,
+    body: {
+      reason: input.reason,
     },
-    {
-      baseUrl: base,
-      path: rejectPath,
-      operation: 'Reject request',
-    },
-  );
+    operation: 'Reject request',
+    scope,
+  });
   const body = (await parseConsoleJson(response)) as ConsoleApprovalsMutationResponse | null;
   if (!response.ok || body?.ok !== true) {
     throw new Error(consoleErrorMessage(response, body, 'Reject request failed'));

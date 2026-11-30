@@ -12,10 +12,10 @@ import {
   CheckoutRequestError,
   readCheckoutSettings,
   saveCheckoutConfig,
-  useCheckoutScope,
   type CheckoutConfig,
   type CheckoutSettings,
 } from './consoleCheckoutApi';
+import { useWalletRequestScope } from '../consoleWalletHttp';
 import { EventSecretModal, EventSecretSection } from './EventSecret';
 import { RailAccounts } from './RailAccounts';
 import { WalletDomainSection } from './WalletDomain';
@@ -127,7 +127,7 @@ function ConfigForm(props: {
 }): React.JSX.Element {
   const { settings, canManage, onSecret, onSaved } = props;
   const { config } = settings;
-  const scope = useCheckoutScope();
+  const scope = useWalletRequestScope();
   const [form, setForm] = React.useState<Form>(() => formOf(config));
   const { draft } = form;
   const [errors, setErrors] = React.useState<DraftErrors>({});
@@ -260,7 +260,7 @@ type LoadState =
 export function CheckoutSettingsPage(): React.JSX.Element {
   const session = useDashboardConsoleSession();
   const canManage = canDashboardManageProjects(session.claims);
-  const scope = useCheckoutScope();
+  const scope = useWalletRequestScope();
   const [load, setLoad] = React.useState<LoadState>({ kind: 'loading' });
   const [secret, setSecret] = React.useState<string | null>(null);
 

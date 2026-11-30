@@ -22,12 +22,8 @@ import {
   orderBadges,
 } from './checkoutPresentation';
 import { checkoutOrdersHref, readCheckoutOrdersView } from './checkoutRoutes';
-import {
-  ORDERS_PAGE_SIZE,
-  listCheckoutOrders,
-  useCheckoutScope,
-  type CheckoutOrder,
-} from './consoleCheckoutApi';
+import { ORDERS_PAGE_SIZE, listCheckoutOrders, type CheckoutOrder } from './consoleCheckoutApi';
+import { useWalletRequestScope } from '../consoleWalletHttp';
 import { OrderDetail } from './OrderDetail';
 import './checkout.css';
 
@@ -82,7 +78,7 @@ function OrderRow(props: {
 function OrderList(props: { readonly needsReview: boolean }): React.JSX.Element {
   const { needsReview } = props;
   const { go } = useSiteRouter();
-  const scope = useCheckoutScope();
+  const scope = useWalletRequestScope();
   const [state, setState] = React.useState<OrdersState>({ kind: 'loading' });
 
   React.useEffect(() => {

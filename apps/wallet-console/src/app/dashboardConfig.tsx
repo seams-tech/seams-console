@@ -1,3 +1,4 @@
+import React from 'react';
 import { AccountSettingsPage } from '@core/dashboard/routes/account-settings/page';
 import { t } from '@core/i18n';
 import { ApiKeyManagementPage } from '@core/dashboard/routes/api-keys/page';
@@ -28,6 +29,7 @@ import {
 import { ObservabilityPage } from '@core/dashboard/routes/observability/page';
 import { UserWalletsListPage } from '@wallet-product/wallets-list/page';
 import { WalletServiceGate } from '@wallet-product/WalletServiceGate';
+import { useWalletRequestScope } from '@wallet-product/consoleWalletHttp';
 import { WebhooksPage } from '@core/dashboard/routes/webhooks/page';
 import type { WebhookEventCategoryOption } from '@core/dashboard/routes/webhooks/webhookEventCatalog';
 import {
@@ -275,16 +277,6 @@ function assertNeverPolicyKind(policyKind: never): never {
   throw new Error(`Unsupported audit policy kind: ${String(policyKind)}`);
 }
 
-const walletAuditApprovalIntegration: AuditApprovalIntegration = {
-  listApprovals: listDashboardApprovals,
-  policyPath: walletAuditPolicyPath,
-};
-
-const walletOpsCockpitApprovalActions: OpsCockpitApprovalActions = {
-  approve: approveDashboardApproval,
-  reject: rejectDashboardApproval,
-};
-
 const walletOpsCockpitQuickActions: readonly OpsCockpitQuickAction[] = [
   {
     title: 'Policy engine',
@@ -303,14 +295,30 @@ const walletOpsCockpitQuickActions: readonly OpsCockpitQuickAction[] = [
 ];
 
 function WalletAuditLogsPage(): React.JSX.Element {
-  return <AuditLogsPage approvalIntegration={walletAuditApprovalIntegration} />;
+  const scope = useWalletRequestScope();
+  const approvalIntegration = React.useMemo<AuditApprovalIntegration>(
+    () => ({
+      listApprovals: (input) => listDashboardApprovals(scope, input),
+      policyPath: walletAuditPolicyPath,
+    }),
+    [scope],
+  );
+  return <AuditLogsPage approvalIntegration={approvalIntegration} />;
 }
 
 function WalletOpsCockpitPage(): React.JSX.Element {
+  const scope = useWalletRequestScope();
+  const approvalActions = React.useMemo<OpsCockpitApprovalActions>(
+    () => ({
+      approve: (input) => approveDashboardApproval(scope, input),
+      reject: (input) => rejectDashboardApproval(scope, input),
+    }),
+    [scope],
+  );
   return (
     <WalletServiceGate>
       <OpsCockpitPage
-        approvalActions={walletOpsCockpitApprovalActions}
+        approvalActions={approvalActions}
         productQuickActions={walletOpsCockpitQuickActions}
         heroTitle="Manage your wallets"
         creditsDescription="Prepaid balance for gas sponsorship. Add credits to keep transactions covered."

@@ -1,6 +1,4 @@
-import React from 'react';
 import { t } from '@core/i18n';
-import { useDashboardSelectedContext } from '@core/dashboard/selectedContext';
 import {
   ConsoleDecodeError,
   decodeConsoleEnum,
@@ -19,18 +17,6 @@ import {
 
 const CHECKOUT_PATH = '/console/checkout';
 export const ORDERS_PAGE_SIZE = 50;
-
-/** The project and environment of a checkout page. Each request of the page names them. */
-type CheckoutScope = WalletRequestScope;
-
-/** The scope of the page. Another tab can select another environment; this page keeps its own. */
-export function useCheckoutScope(): CheckoutScope {
-  const { project, environment } = useDashboardSelectedContext();
-  return React.useMemo(
-    () => ({ projectId: project, environmentId: environment }),
-    [project, environment],
-  );
-}
 
 /** An amount in the minor unit of its currency: yen for JPY, cents for USD. */
 export type CheckoutMoney = { readonly amount: number; readonly currency: string };
@@ -282,7 +268,7 @@ function readAnswer(response: Response, body: unknown): unknown {
   );
 }
 
-async function read(scope: CheckoutScope, path: string): Promise<unknown> {
+async function read(scope: WalletRequestScope, path: string): Promise<unknown> {
   const response = await fetchWalletConsole({
     method: 'GET',
     path: `${CHECKOUT_PATH}${path}`,
@@ -297,13 +283,13 @@ async function read(scope: CheckoutScope, path: string): Promise<unknown> {
  * send, so also after the passkey, and stops the change with an error.
  */
 async function change(
-  scope: CheckoutScope,
+  scope: WalletRequestScope,
   method: 'POST' | 'PUT',
   path: string,
   body: unknown,
   check?: () => Promise<void>,
 ): Promise<unknown> {
-  const answer = await sendWithConsoleStepUp(async () => {
+  const answer = await sendWithConsoleStepUp(scope, async () => {
     await check?.();
     try {
       return await fetchWalletConsole({
@@ -321,19 +307,19 @@ async function change(
 }
 
 async function changeOrder(
-  scope: CheckoutScope,
+  scope: WalletRequestScope,
   path: string,
   body: unknown,
 ): Promise<CheckoutOrder> {
   return decodeOrder(await change(scope, 'POST', path, body));
 }
 
-export async function readCheckoutSettings(scope: CheckoutScope): Promise<CheckoutSettings> {
+export async function readCheckoutSettings(scope: WalletRequestScope): Promise<CheckoutSettings> {
   return decodeSettings(await read(scope, ''));
 }
 
 export async function listCheckoutOrders(
-  scope: CheckoutScope,
+  scope: WalletRequestScope,
   filter: {
     readonly needsReview: boolean;
     /** The last order of the page before. */
@@ -353,7 +339,7 @@ function orderPath(orderId: string): string {
 }
 
 export async function readCheckoutOrder(
-  scope: CheckoutScope,
+  scope: WalletRequestScope,
   orderId: string,
 ): Promise<CheckoutOrderDetail> {
   const answer = decodeRow(await read(scope, orderPath(orderId)), 'order');
@@ -373,7 +359,7 @@ export async function readCheckoutOrder(
 
 /** A repeat with the same reference and amount is the same refund. */
 export function refundCheckoutOrder(
-  scope: CheckoutScope,
+  scope: WalletRequestScope,
   orderId: string,
   refund: { readonly reference: string; readonly amount: number },
 ): Promise<CheckoutOrder> {
@@ -381,7 +367,7 @@ export function refundCheckoutOrder(
 }
 
 export function decideCheckoutRefund(
-  scope: CheckoutScope,
+  scope: WalletRequestScope,
   orderId: string,
   result: { readonly reference: string; readonly state: 'succeeded' | 'failed' },
 ): Promise<CheckoutOrder> {
@@ -390,7 +376,7 @@ export function decideCheckoutRefund(
 
 /** Ends the review that the member read. A newer cause keeps the order in review. */
 export function endCheckoutReview(
-  scope: CheckoutScope,
+  scope: WalletRequestScope,
   orderId: string,
   reviewVersion: number,
 ): Promise<CheckoutOrder> {
@@ -404,7 +390,7 @@ export function endCheckoutReview(
  * this save made the checkout. The secret is not given again.
  */
 export async function saveCheckoutConfig(
-  scope: CheckoutScope,
+  scope: WalletRequestScope,
   base: CheckoutConfig | null,
   config: CheckoutConfig,
 ): Promise<{ readonly config: CheckoutConfig; readonly eventSecret: string | null }> {
@@ -431,7 +417,7 @@ export async function saveCheckoutConfig(
 }
 
 export async function connectCheckoutRail(
-  scope: CheckoutScope,
+  scope: WalletRequestScope,
   rail: string,
   keys: Readonly<Record<string, string>>,
 ): Promise<void> {
@@ -439,14 +425,14 @@ export async function connectCheckoutRail(
 }
 
 /** Returns a new event secret. The one before it stops at once. */
-export async function replaceCheckoutEventSecret(scope: CheckoutScope): Promise<string> {
+export async function replaceCheckoutEventSecret(scope: WalletRequestScope): Promise<string> {
   const answer = decodeRow(await change(scope, 'POST', '/event-secret', {}), 'event secret');
   return decodeText(answer.eventSecret, 'event secret');
 }
 
 /** Returns the providers that now know the domain. */
 export async function registerCheckoutWalletDomain(
-  scope: CheckoutScope,
+  scope: WalletRequestScope,
   domain: string,
 ): Promise<readonly string[]> {
   const answer = decodeRow(await change(scope, 'POST', '/wallet-domains', { domain }), 'domain');

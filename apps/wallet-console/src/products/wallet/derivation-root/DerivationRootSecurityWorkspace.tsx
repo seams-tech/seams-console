@@ -25,7 +25,11 @@ import {
 import { DashboardInlineModal } from '@core/dashboard/components/DashboardInlineModal';
 import { CopyButton } from '@core/components/CopyButton';
 import { requireConsoleBaseUrl } from '@core/dashboard/consoleHttp';
-import { buildWalletAcceptHeaders } from '../consoleWalletHttp';
+import {
+  fetchWalletConsole,
+  useWalletRequestScope,
+  type WalletRequestScope,
+} from '../consoleWalletHttp';
 import { formatDashboardTimestamp } from '@core/dashboard/utils/timestamps';
 import type { TenantRootSecurityStatusV1 } from '@seams-internal/wallet-console-shared/tenant-root';
 import {
@@ -128,15 +132,19 @@ type RestoreAccessState =
   | { kind: 'ready'; destination: string; restoration: 'active' | 'pending' | 'unavailable' };
 
 async function loadRestoreAccess(
+  scope: WalletRequestScope,
   signal: AbortSignal,
   setAccess: React.Dispatch<React.SetStateAction<RestoreAccessState>>,
   setDestination: React.Dispatch<React.SetStateAction<string>>,
 ): Promise<void> {
   try {
-    const response = await fetch(
-      `${requireConsoleBaseUrl()}/console/tenant-root/security/restore-access`,
-      { credentials: 'include', signal, headers: buildWalletAcceptHeaders() },
-    );
+    const response = await fetchWalletConsole({
+      method: 'GET',
+      path: '/console/tenant-root/security/restore-access',
+      operation: 'Recovery access request',
+      scope,
+      signal,
+    });
     const body: unknown = await response.json();
     if (
       !response.ok ||
@@ -165,15 +173,16 @@ async function loadRestoreAccess(
 }
 
 function beginRestoreAccess(
+  scope: WalletRequestScope,
   environment: string | null,
   setAccess: React.Dispatch<React.SetStateAction<RestoreAccessState>>,
   setDestination: React.Dispatch<React.SetStateAction<string>>,
 ): (() => void) | undefined {
   if (environment === null) return;
   const controller = new AbortController();
-  void loadRestoreAccess(controller.signal, setAccess, setDestination);
+  void loadRestoreAccess(scope, controller.signal, setAccess, setDestination);
   const interval = window.setInterval(
-    loadRestoreAccess.bind(null, controller.signal, setAccess, setDestination),
+    loadRestoreAccess.bind(null, scope, controller.signal, setAccess, setDestination),
     5000,
   );
   return stopRestoreAccess.bind(null, controller, interval);
@@ -375,16 +384,17 @@ type DerivationRootPageState =
   | { readonly kind: 'error'; readonly message: string; readonly status?: never };
 
 async function refreshRotationPage(
+  scope: WalletRequestScope,
   setPageState: React.Dispatch<React.SetStateAction<DerivationRootPageState>>,
   setOutcome: React.Dispatch<React.SetStateAction<DashboardRotationOutcome | null>>,
 ): Promise<void> {
   try {
-    const current = await readDerivationRootSecurityStatus();
+    const current = await readDerivationRootSecurityStatus(scope);
     setPageState(current);
     if (current.kind === 'not_provisioned') return;
     const operationId = savedRotationId(current.status);
     if (operationId !== null) {
-      const outcome = await readOperationalShareRotation(operationId);
+      const outcome = await readOperationalShareRotation(scope, operationId);
       retainRotationOutcome(current.status, outcome);
       setOutcome(outcome);
     }
@@ -404,6 +414,7 @@ function isPasskeyCancellation(error: unknown): boolean {
 }
 
 async function submitRotation(input: {
+  readonly scope: WalletRequestScope;
   readonly status: TenantRootSecurityStatusV1 | null;
   readonly setPending: React.Dispatch<React.SetStateAction<boolean>>;
   readonly setError: React.Dispatch<React.SetStateAction<string | null>>;
@@ -417,7 +428,7 @@ async function submitRotation(input: {
   try {
     const operationId = savedRotationId(input.status) ?? crypto.randomUUID();
     sessionStorage.setItem(rotationStorageKey(input.status), operationId);
-    const outcome = await startOperationalShareRotation({ operationId });
+    const outcome = await startOperationalShareRotation(input.scope, { operationId });
     retainRotationOutcome(input.status, outcome);
     input.setOutcome(outcome);
     if (outcome.kind === 'complete') input.setConfirming(false);
@@ -651,6 +662,7 @@ export function DerivationRootSecurityPage(): React.JSX.Element {
 }
 
 function DerivationRootSecurityWorkspace(): React.JSX.Element {
+  const scope = useWalletRequestScope();
   const [ownerEligibility, setOwnerEligibility] = React.useState<RecoveryOwnerEligibility>({
     kind: 'loading',
   });
@@ -674,8 +686,14 @@ function DerivationRootSecurityWorkspace(): React.JSX.Element {
   // The effect body is standalone and receives its complete dependency set explicitly.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   React.useEffect(
-    beginRestoreAccess.bind(null, restoreEnvironment, setRestoreAccess, setRestoreDestination),
-    [restoreEnvironment],
+    beginRestoreAccess.bind(
+      null,
+      scope,
+      restoreEnvironment,
+      setRestoreAccess,
+      setRestoreDestination,
+    ),
+    [scope, restoreEnvironment],
   );
   const [confirmingRotation, setConfirmingRotation] = React.useState(false);
   const [rotationPending, setRotationPending] = React.useState(false);
@@ -706,7 +724,7 @@ function DerivationRootSecurityWorkspace(): React.JSX.Element {
   >({});
 
   const refresh = React.useRef(
-    refreshRotationPage.bind(null, setPageState, setRotationOutcome),
+    refreshRotationPage.bind(null, scope, setPageState, setRotationOutcome),
   ).current;
 
   React.useEffect(() => {
@@ -798,17 +816,17 @@ function DerivationRootSecurityWorkspace(): React.JSX.Element {
     (choice: DashboardRecoveryGovernanceChoice) =>
       runCustody(
         'governance',
-        (idempotencyKey) => setRecoveryGovernance({ choice, idempotencyKey }),
+        (idempotencyKey) => setRecoveryGovernance(scope, { choice, idempotencyKey }),
         t('derivationGovernanceRecorded'),
         t('derivationGovernanceRecordedFailed'),
       ),
-    [runCustody],
+    [runCustody, scope],
   );
 
   const commitKeys = runCustody.bind(
     null,
     'recipients',
-    commitRecoveryKeysFromId,
+    commitRecoveryKeysFromId.bind(null, scope),
     t('derivationKeysCommitted'),
     t('derivationKeysCommittedFailed'),
   );
@@ -817,14 +835,15 @@ function DerivationRootSecurityWorkspace(): React.JSX.Element {
     () =>
       runCustody(
         'backup',
-        (idempotencyKey) => createRecoveryBackup({ idempotencyKey }),
+        (idempotencyKey) => createRecoveryBackup(scope, { idempotencyKey }),
         t('derivationBackupCreated'),
         t('derivationBackupCreatedFailed'),
       ),
-    [runCustody],
+    [runCustody, scope],
   );
 
   const startRotation = submitRotation.bind(null, {
+    scope,
     status,
     setPending: setRotationPending,
     setError: setRotationError,
@@ -1669,6 +1688,9 @@ function DerivationRootSecurityWorkspace(): React.JSX.Element {
 
 export default DerivationRootSecurityPage;
 
-function commitRecoveryKeysFromId(idempotencyKey: string): Promise<DashboardCustodyOutcome<true>> {
-  return commitRecoveryKeys({ idempotencyKey });
+function commitRecoveryKeysFromId(
+  scope: WalletRequestScope,
+  idempotencyKey: string,
+): Promise<DashboardCustodyOutcome<true>> {
+  return commitRecoveryKeys(scope, { idempotencyKey });
 }

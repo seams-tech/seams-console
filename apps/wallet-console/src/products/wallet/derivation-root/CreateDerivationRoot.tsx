@@ -5,6 +5,7 @@ import { useDashboardSelectedContext } from '@core/dashboard/selectedContext';
 import { requireConsoleBaseUrl } from '@core/dashboard/consoleHttp';
 import { t } from '@core/i18n';
 import { createDerivationRoot } from './consoleDerivationRootApi';
+import { useWalletRequestScope, type WalletRequestScope } from '../consoleWalletHttp';
 
 type CreationState =
   | { readonly kind: 'idle' }
@@ -18,6 +19,7 @@ type CreationState =
     };
 
 async function submitCreation(
+  scope: WalletRequestScope,
   storageKey: string,
   busy: React.MutableRefObject<boolean>,
   setState: React.Dispatch<React.SetStateAction<CreationState>>,
@@ -30,7 +32,7 @@ async function submitCreation(
     const operationId = sessionStorage.getItem(storageKey) ?? crypto.randomUUID();
     // Keep the operation across reloads and uncertain responses.
     sessionStorage.setItem(storageKey, operationId);
-    await createDerivationRoot(operationId);
+    await createDerivationRoot(scope, operationId);
     await refresh();
     setState({ kind: 'idle' });
   } catch (error: unknown) {
@@ -73,6 +75,7 @@ function CreationButton({
   readonly storageKey: string;
   readonly refresh: () => Promise<void>;
 }): React.JSX.Element {
+  const scope = useWalletRequestScope();
   const [state, setState] = React.useState<CreationState>({ kind: 'idle' });
   const busy = React.useRef(false);
   const pending = state.kind === 'creating' || state.kind === 'refreshing';
@@ -83,7 +86,7 @@ function CreationButton({
           type="button"
           className="dashboard-pagination-button dashboard-pagination-button--primary dashboard-pagination-button--with-icon"
           disabled={pending}
-          onClick={submitCreation.bind(null, storageKey, busy, setState, refresh)}
+          onClick={submitCreation.bind(null, scope, storageKey, busy, setState, refresh)}
         >
           {state.kind === 'creating' && (
             <LoaderCircle className="derivation-root-spinner" size={16} aria-hidden="true" />

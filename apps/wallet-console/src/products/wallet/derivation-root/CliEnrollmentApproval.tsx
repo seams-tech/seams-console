@@ -1,9 +1,8 @@
 import React from 'react';
 import { t } from '@core/i18n';
-import { requireConsoleBaseUrl } from '@core/dashboard/consoleHttp';
-import { buildWalletAcceptHeaders, buildWalletJsonHeaders } from '../consoleWalletHttp';
+import { useWalletRequestScope, type WalletRequestScope } from '../consoleWalletHttp';
+import { decideCliApproval, readCliApproval } from './cliApprovalRequests';
 import { VerificationMethodChoice, type VerificationMethod } from './VerificationMethodChoice';
-import { verifyConsoleStepUp } from '../consoleStepUp';
 
 type RequestDetails = {
   id: string;
@@ -76,14 +75,12 @@ function parseState(value: unknown): State {
   }
 }
 async function loadEnrollment(
+  scope: WalletRequestScope,
   id: string,
   setState: React.Dispatch<React.SetStateAction<State>>,
 ): Promise<void> {
   try {
-    const response = await fetch(
-      `${requireConsoleBaseUrl()}${path}/request?id=${encodeURIComponent(id)}`,
-      { credentials: 'include', headers: buildWalletAcceptHeaders() },
-    );
+    const response = await readCliApproval(scope, path, id);
     if (!response.ok) throw new Error(t('derivationUnableToReadThisRequest'));
     setState(parseState(await response.json()));
   } catch (error) {
@@ -94,19 +91,14 @@ async function loadEnrollment(
   }
 }
 async function approveEnrollment(
+  scope: WalletRequestScope,
   action: 'approve' | 'deny',
   details: RequestDetails,
   setState: React.Dispatch<React.SetStateAction<State>>,
 ): Promise<void> {
   setState({ kind: 'submitting', details });
   try {
-    await verifyConsoleStepUp();
-    const response = await fetch(`${requireConsoleBaseUrl()}${path}/${action}`, {
-      method: 'POST',
-      credentials: 'include',
-      headers: buildWalletJsonHeaders(),
-      body: JSON.stringify({ id: details.id }),
-    });
+    const response = await decideCliApproval(scope, path, action, details.id);
     if (!response.ok) throw new Error(t('derivationEnrollApprovalFailed'));
     setState(parseState(await response.json()));
   } catch (error) {
@@ -117,13 +109,18 @@ async function approveEnrollment(
   }
 }
 export function CliEnrollmentApproval({ id }: { id: string }) {
+  const scope = useWalletRequestScope();
   const [state, setState] = React.useState<State>({ kind: 'loading' });
   const [verificationMethod, setVerificationMethod] = React.useState<VerificationMethod>('passkey');
   // Effect bodies are standalone to keep the component readable.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  React.useEffect(loadApprovalEffect.bind(null, id, setState), [id]);
+  React.useEffect(loadApprovalEffect.bind(null, scope, id, setState), [scope, id]);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  React.useEffect(pollApprovedEffect.bind(null, id, state.kind, setState), [id, state.kind]);
+  React.useEffect(pollApprovedEffect.bind(null, scope, id, state.kind, setState), [
+    scope,
+    id,
+    state.kind,
+  ]);
   return (
     <section
       className={`derivation-root-panel derivation-root-enrollment${state.kind === 'completed' ? ' derivation-root-enrollment--complete' : ''}`}
@@ -189,14 +186,14 @@ export function CliEnrollmentApproval({ id }: { id: string }) {
                     ? t('derivationVerifying')
                     : t('derivationApproveEnrollment'),
                 confirmLabel: t('derivationVerifyAndApprove'),
-                onConfirm: approveEnrollment.bind(null, 'approve', state.details, setState),
+                onConfirm: approveEnrollment.bind(null, scope, 'approve', state.details, setState),
               }}
             />
             <button
               type="button"
               className="dashboard-pagination-button"
               disabled={state.kind === 'submitting'}
-              onClick={approveEnrollment.bind(null, 'deny', state.details, setState)}
+              onClick={approveEnrollment.bind(null, scope, 'deny', state.details, setState)}
             >
               {t('derivationDeny')}
             </button>
@@ -206,7 +203,7 @@ export function CliEnrollmentApproval({ id }: { id: string }) {
           type="button"
           className="dashboard-pagination-button derivation-root-enrollment-refresh"
           disabled={state.kind === 'submitting'}
-          onClick={loadEnrollment.bind(null, id, setState)}
+          onClick={loadEnrollment.bind(null, scope, id, setState)}
         >
           {t('derivationRefreshRequest')}
         </button>
@@ -215,18 +212,20 @@ export function CliEnrollmentApproval({ id }: { id: string }) {
   );
 }
 function loadApprovalEffect(
+  scope: WalletRequestScope,
   id: string,
   setState: React.Dispatch<React.SetStateAction<State>>,
 ): void {
-  void loadEnrollment(id, setState);
+  void loadEnrollment(scope, id, setState);
 }
 function pollApprovedEffect(
+  scope: WalletRequestScope,
   id: string,
   kind: State['kind'],
   setState: React.Dispatch<React.SetStateAction<State>>,
 ): void | (() => void) {
   if (kind !== 'approved') return;
-  const timer = window.setInterval(loadEnrollment.bind(null, id, setState), 3000);
+  const timer = window.setInterval(loadEnrollment.bind(null, scope, id, setState), 3000);
   return window.clearInterval.bind(window, timer);
 }
 

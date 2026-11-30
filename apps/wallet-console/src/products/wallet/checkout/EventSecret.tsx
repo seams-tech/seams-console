@@ -7,11 +7,8 @@ import {
   DashboardModalCloseButton,
 } from '@core/dashboard/components/DashboardInlineModal';
 import { errorText } from './checkoutPresentation';
-import {
-  CheckoutRequestError,
-  replaceCheckoutEventSecret,
-  useCheckoutScope,
-} from './consoleCheckoutApi';
+import { CheckoutRequestError, replaceCheckoutEventSecret } from './consoleCheckoutApi';
+import { useWalletRequestScope } from '../consoleWalletHttp';
 
 // Only the button closes the dialog of a secret: no route gives the secret a second time.
 function keepOpen(): void {}
@@ -75,7 +72,7 @@ function ReplaceModal(props: {
 }): React.JSX.Element {
   const { onClose, onMade } = props;
   const titleId = React.useId();
-  const scope = useCheckoutScope();
+  const scope = useWalletRequestScope();
   const [error, setError] = React.useState('');
   const [sending, setSending] = React.useState(false);
   const close = (): void => {

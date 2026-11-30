@@ -2,14 +2,9 @@ import {
   listDashboardEnvironments,
   type DashboardConsoleEnvironment,
 } from '@core/dashboard/consoleContextApi';
-import {
-  consoleErrorMessage,
-  fetchConsoleEndpoint,
-  parseConsoleJson,
-  requireConsoleBaseUrl,
-} from '@core/dashboard/consoleHttp';
+import { consoleErrorMessage, parseConsoleJson } from '@core/dashboard/consoleHttp';
 import { ConsoleDecodeError, decodeConsoleEnum } from '@core/dashboard/consoleDecode';
-import { buildWalletAcceptHeaders, buildWalletJsonHeaders } from '../consoleWalletHttp';
+import { fetchWalletConsole, type WalletRequestScope } from '../consoleWalletHttp';
 
 export interface DashboardConsolePolicy {
   id: string;
@@ -288,28 +283,20 @@ function decodeAssignment(raw: unknown): DashboardConsolePolicyAssignment | null
 }
 
 export async function listDashboardPolicies(
+  scope: WalletRequestScope,
   input: {
     kind?: DashboardConsolePolicy['kind'];
   } = {},
 ): Promise<DashboardConsolePolicy[]> {
-  const base = requireConsoleBaseUrl();
   const search = new URLSearchParams();
   if (input.kind) search.set('kind', input.kind);
   const listPath = `/console/policies${search.size > 0 ? `?${search.toString()}` : ''}`;
-  const response = await fetchConsoleEndpoint(
-    `${base}${listPath}`,
-    {
-      method: 'GET',
-      headers: buildWalletAcceptHeaders(),
-      credentials: 'include',
-      cache: 'no-store',
-    },
-    {
-      baseUrl: base,
-      path: listPath,
-      operation: 'Policy list request',
-    },
-  );
+  const response = await fetchWalletConsole({
+    method: 'GET',
+    path: listPath,
+    operation: 'Policy list request',
+    scope,
+  });
   const body = (await parseConsoleJson(response)) as ConsolePoliciesResponse | null;
   if (!response.ok || body?.ok !== true) {
     throw new Error(consoleErrorMessage(response, body, 'Policy list request failed'));
@@ -321,26 +308,18 @@ export async function listDashboardPolicies(
 }
 
 export async function listDashboardPolicyVersions(
+  scope: WalletRequestScope,
   policyId: string,
 ): Promise<DashboardConsolePolicyVersion[]> {
   const normalizedPolicyId = String(policyId || '').trim();
   if (!normalizedPolicyId) throw new Error('Policy id is required');
-  const base = requireConsoleBaseUrl();
   const versionsPath = `/console/policies/${encodeURIComponent(normalizedPolicyId)}/versions`;
-  const response = await fetchConsoleEndpoint(
-    `${base}${versionsPath}`,
-    {
-      method: 'GET',
-      headers: buildWalletAcceptHeaders(),
-      credentials: 'include',
-      cache: 'no-store',
-    },
-    {
-      baseUrl: base,
-      path: versionsPath,
-      operation: 'Policy version list request',
-    },
-  );
+  const response = await fetchWalletConsole({
+    method: 'GET',
+    path: versionsPath,
+    operation: 'Policy version list request',
+    scope,
+  });
   const body = (await parseConsoleJson(response)) as ConsolePolicyVersionsResponse | null;
   if (!response.ok || body?.ok !== true) {
     throw new Error(consoleErrorMessage(response, body, 'Policy version list request failed'));
@@ -351,32 +330,26 @@ export async function listDashboardPolicyVersions(
     .filter((entry): entry is DashboardConsolePolicyVersion => entry !== null);
 }
 
-export async function createDashboardPolicy(input: {
-  kind?: DashboardConsolePolicy['kind'];
-  name: string;
-  description?: string;
-  rules?: Record<string, unknown>;
-  assignment?: {
-    scopeType: 'ORG' | 'PROJECT' | 'ENVIRONMENT' | 'WALLET';
-    scopeId: string;
-  };
-}): Promise<DashboardConsolePolicy> {
-  const base = requireConsoleBaseUrl();
-  const response = await fetchConsoleEndpoint(
-    `${base}/console/policies`,
-    {
-      method: 'POST',
-      headers: buildWalletJsonHeaders(),
-      credentials: 'include',
-      cache: 'no-store',
-      body: JSON.stringify(input),
-    },
-    {
-      baseUrl: base,
-      path: '/console/policies',
-      operation: 'Create policy request',
-    },
-  );
+export async function createDashboardPolicy(
+  scope: WalletRequestScope,
+  input: {
+    kind?: DashboardConsolePolicy['kind'];
+    name: string;
+    description?: string;
+    rules?: Record<string, unknown>;
+    assignment?: {
+      scopeType: 'ORG' | 'PROJECT' | 'ENVIRONMENT' | 'WALLET';
+      scopeId: string;
+    };
+  },
+): Promise<DashboardConsolePolicy> {
+  const response = await fetchWalletConsole({
+    method: 'POST',
+    path: '/console/policies',
+    body: input,
+    operation: 'Create policy request',
+    scope,
+  });
   const body = (await parseConsoleJson(response)) as ConsolePolicyResponse | null;
   if (!response.ok || body?.ok !== true) {
     throw new Error(consoleErrorMessage(response, body, 'Create policy request failed'));
@@ -386,35 +359,29 @@ export async function createDashboardPolicy(input: {
   return policy;
 }
 
-export async function updateDashboardPolicy(input: {
-  policyId: string;
-  name?: string;
-  description?: string;
-  rules?: Record<string, unknown>;
-}): Promise<DashboardConsolePolicy> {
+export async function updateDashboardPolicy(
+  scope: WalletRequestScope,
+  input: {
+    policyId: string;
+    name?: string;
+    description?: string;
+    rules?: Record<string, unknown>;
+  },
+): Promise<DashboardConsolePolicy> {
   const policyId = String(input.policyId || '').trim();
   if (!policyId) throw new Error('Policy id is required');
-  const base = requireConsoleBaseUrl();
   const updatePath = `/console/policies/${encodeURIComponent(policyId)}`;
-  const response = await fetchConsoleEndpoint(
-    `${base}${updatePath}`,
-    {
-      method: 'PATCH',
-      headers: buildWalletJsonHeaders(),
-      credentials: 'include',
-      cache: 'no-store',
-      body: JSON.stringify({
-        ...(input.name ? { name: input.name } : {}),
-        ...(input.description !== undefined ? { description: input.description } : {}),
-        ...(input.rules ? { rules: input.rules } : {}),
-      }),
+  const response = await fetchWalletConsole({
+    method: 'PATCH',
+    path: updatePath,
+    body: {
+      ...(input.name ? { name: input.name } : {}),
+      ...(input.description !== undefined ? { description: input.description } : {}),
+      ...(input.rules ? { rules: input.rules } : {}),
     },
-    {
-      baseUrl: base,
-      path: updatePath,
-      operation: 'Update policy request',
-    },
-  );
+    operation: 'Update policy request',
+    scope,
+  });
   const body = (await parseConsoleJson(response)) as ConsolePolicyResponse | null;
   if (!response.ok || body?.ok !== true) {
     throw new Error(consoleErrorMessage(response, body, 'Update policy request failed'));
@@ -424,64 +391,51 @@ export async function updateDashboardPolicy(input: {
   return policy;
 }
 
-export async function deleteDashboardPolicy(input: {
-  policyId: string;
-}): Promise<{ removed: boolean; policy: DashboardConsolePolicy | null }> {
+export async function deleteDashboardPolicy(
+  scope: WalletRequestScope,
+  input: {
+    policyId: string;
+  },
+): Promise<{ removed: boolean; policy: DashboardConsolePolicy | null }> {
   const policyId = String(input.policyId || '').trim();
   if (!policyId) throw new Error('Policy id is required');
-  const environments = await listPolicyRuntimeEnvironments(policyId);
-  const base = requireConsoleBaseUrl();
+  const environments = await listPolicyRuntimeEnvironments(scope, policyId);
   const deletePath = `/console/policies/${encodeURIComponent(policyId)}`;
-  const response = await fetchConsoleEndpoint(
-    `${base}${deletePath}`,
-    {
-      method: 'DELETE',
-      headers: buildWalletAcceptHeaders(),
-      credentials: 'include',
-      cache: 'no-store',
-    },
-    {
-      baseUrl: base,
-      path: deletePath,
-      operation: 'Delete policy request',
-    },
-  );
+  const response = await fetchWalletConsole({
+    method: 'DELETE',
+    path: deletePath,
+    operation: 'Delete policy request',
+    scope,
+  });
   const body = (await parseConsoleJson(response)) as ConsolePolicyResponse | null;
   if (!response.ok || body?.ok !== true) {
     throw new Error(consoleErrorMessage(response, body, 'Delete policy request failed'));
   }
-  if (body?.removed === true) await publishPolicyRuntimeEnvironments(environments);
+  if (body?.removed === true) await publishPolicyRuntimeEnvironments(scope, environments);
   return {
     removed: body?.removed === true,
     policy: decodePolicy(body?.policy),
   };
 }
 
-export async function publishDashboardPolicy(input: {
-  policyId: string;
-  approvalId?: string;
-}): Promise<DashboardConsolePolicy> {
+export async function publishDashboardPolicy(
+  scope: WalletRequestScope,
+  input: {
+    policyId: string;
+    approvalId?: string;
+  },
+): Promise<DashboardConsolePolicy> {
   const policyId = String(input.policyId || '').trim();
   if (!policyId) throw new Error('Policy id is required');
   const approvalId = String(input.approvalId || '').trim();
-  const requestBody = approvalId ? JSON.stringify({ approvalId }) : null;
-  const base = requireConsoleBaseUrl();
   const publishPath = `/console/policies/${encodeURIComponent(policyId)}/publish`;
-  const response = await fetchConsoleEndpoint(
-    `${base}${publishPath}`,
-    {
-      method: 'POST',
-      headers: requestBody ? buildWalletJsonHeaders() : buildWalletAcceptHeaders(),
-      credentials: 'include',
-      cache: 'no-store',
-      ...(requestBody ? { body: requestBody } : {}),
-    },
-    {
-      baseUrl: base,
-      path: publishPath,
-      operation: 'Publish policy request',
-    },
-  );
+  const response = await fetchWalletConsole({
+    method: 'POST',
+    path: publishPath,
+    ...(approvalId ? { body: { approvalId } } : {}),
+    operation: 'Publish policy request',
+    scope,
+  });
   const body = (await parseConsoleJson(response)) as ConsolePolicyPublishResponse | null;
   if (!response.ok || body?.ok !== true) {
     throw new Error(consoleErrorMessage(response, body, 'Publish policy request failed'));
@@ -489,7 +443,10 @@ export async function publishDashboardPolicy(input: {
   const policy = decodePolicy(body?.result?.policy);
   if (!policy) throw new Error('Publish policy response missing policy');
   if (policy.kind === 'TRANSACTION') {
-    await publishPolicyRuntimeEnvironments(await listPolicyRuntimeEnvironments(policy.id));
+    await publishPolicyRuntimeEnvironments(
+      scope,
+      await listPolicyRuntimeEnvironments(scope, policy.id),
+    );
   }
   return policy;
 }
@@ -498,34 +455,29 @@ export async function publishDashboardPolicy(input: {
  * Republishes the environment's runtime snapshot from its current policies.
  * Publishing a policy version does not refresh the runtime snapshot that the
  * relayer / router API reads, so callers that mutate sponsorship policy must
- * republish the snapshot for the change to take effect.
+ * republish the snapshot for the change to take effect. The request goes to the
+ * lane of the environment that it publishes, which can differ from the page's.
  */
-export async function publishCurrentDashboardRuntimeSnapshot(input: {
-  environmentId: string;
-  projectId?: string;
-}): Promise<void> {
+export async function publishCurrentDashboardRuntimeSnapshot(
+  scope: WalletRequestScope,
+  input: {
+    environmentId: string;
+    projectId?: string;
+  },
+): Promise<void> {
   const environmentId = String(input.environmentId || '').trim();
   if (!environmentId) {
     throw new Error('Environment id is required to publish a runtime snapshot');
   }
   const projectId = String(input.projectId || '').trim();
-  const base = requireConsoleBaseUrl();
   const path = '/console/runtime-snapshots/publish-current';
-  const response = await fetchConsoleEndpoint(
-    `${base}${path}`,
-    {
-      method: 'POST',
-      headers: buildWalletJsonHeaders(),
-      credentials: 'include',
-      cache: 'no-store',
-      body: JSON.stringify({ environmentId, ...(projectId ? { projectId } : {}) }),
-    },
-    {
-      baseUrl: base,
-      path,
-      operation: 'Publish current runtime snapshot request',
-    },
-  );
+  const response = await fetchWalletConsole({
+    method: 'POST',
+    path,
+    body: { environmentId, ...(projectId ? { projectId } : {}) },
+    operation: 'Publish current runtime snapshot request',
+    scope: { projectId: projectId || scope.projectId, environmentId },
+  });
   const body = (await parseConsoleJson(response)) as { ok?: boolean } | null;
   if (!response.ok || body?.ok !== true) {
     throw new Error(
@@ -534,41 +486,35 @@ export async function publishCurrentDashboardRuntimeSnapshot(input: {
   }
 }
 
-export async function simulateDashboardPolicy(input: {
-  policyId: string;
-  action: string;
-  chain?: string;
-  amountMinor?: number;
-  contractAddress?: string;
-  functionSelector?: string;
-  metadata?: Record<string, unknown>;
-}): Promise<DashboardConsolePolicySimulation> {
+export async function simulateDashboardPolicy(
+  scope: WalletRequestScope,
+  input: {
+    policyId: string;
+    action: string;
+    chain?: string;
+    amountMinor?: number;
+    contractAddress?: string;
+    functionSelector?: string;
+    metadata?: Record<string, unknown>;
+  },
+): Promise<DashboardConsolePolicySimulation> {
   const policyId = String(input.policyId || '').trim();
   if (!policyId) throw new Error('Policy id is required');
-  const base = requireConsoleBaseUrl();
   const simulatePath = `/console/policies/${encodeURIComponent(policyId)}/simulate`;
-  const response = await fetchConsoleEndpoint(
-    `${base}${simulatePath}`,
-    {
-      method: 'POST',
-      headers: buildWalletJsonHeaders(),
-      credentials: 'include',
-      cache: 'no-store',
-      body: JSON.stringify({
-        action: input.action,
-        ...(input.chain ? { chain: input.chain } : {}),
-        ...(input.amountMinor !== undefined ? { amountMinor: input.amountMinor } : {}),
-        ...(input.contractAddress ? { contractAddress: input.contractAddress } : {}),
-        ...(input.functionSelector ? { functionSelector: input.functionSelector } : {}),
-        ...(input.metadata ? { metadata: input.metadata } : {}),
-      }),
+  const response = await fetchWalletConsole({
+    method: 'POST',
+    path: simulatePath,
+    body: {
+      action: input.action,
+      ...(input.chain ? { chain: input.chain } : {}),
+      ...(input.amountMinor !== undefined ? { amountMinor: input.amountMinor } : {}),
+      ...(input.contractAddress ? { contractAddress: input.contractAddress } : {}),
+      ...(input.functionSelector ? { functionSelector: input.functionSelector } : {}),
+      ...(input.metadata ? { metadata: input.metadata } : {}),
     },
-    {
-      baseUrl: base,
-      path: simulatePath,
-      operation: 'Policy simulation request',
-    },
-  );
+    operation: 'Policy simulation request',
+    scope,
+  });
   const body = (await parseConsoleJson(response)) as ConsolePolicySimulationResponse | null;
   if (!response.ok || body?.ok !== true) {
     throw new Error(consoleErrorMessage(response, body, 'Policy simulation request failed'));
@@ -579,6 +525,7 @@ export async function simulateDashboardPolicy(input: {
 }
 
 export async function listDashboardPolicyAssignments(
+  scope: WalletRequestScope,
   input: {
     scopeType?: 'ORG' | 'PROJECT' | 'ENVIRONMENT' | 'WALLET';
     scopeId?: string;
@@ -588,22 +535,13 @@ export async function listDashboardPolicyAssignments(
   if (input.scopeType) params.set('scopeType', input.scopeType);
   if (input.scopeId) params.set('scopeId', input.scopeId);
   const query = params.toString();
-  const base = requireConsoleBaseUrl();
   const assignmentsPath = `/console/policies/assignments${query ? `?${query}` : ''}`;
-  const response = await fetchConsoleEndpoint(
-    `${base}${assignmentsPath}`,
-    {
-      method: 'GET',
-      headers: buildWalletAcceptHeaders(),
-      credentials: 'include',
-      cache: 'no-store',
-    },
-    {
-      baseUrl: base,
-      path: assignmentsPath,
-      operation: 'Policy assignment list request',
-    },
-  );
+  const response = await fetchWalletConsole({
+    method: 'GET',
+    path: assignmentsPath,
+    operation: 'Policy assignment list request',
+    scope,
+  });
   const body = (await parseConsoleJson(response)) as ConsolePolicyAssignmentsResponse | null;
   if (!response.ok || body?.ok !== true) {
     throw new Error(consoleErrorMessage(response, body, 'Policy assignment list request failed'));
@@ -635,9 +573,10 @@ function assignmentIncludesEnvironment(
 }
 
 async function listPolicyRuntimeEnvironments(
+  scope: WalletRequestScope,
   policyId: string,
 ): Promise<DashboardConsoleEnvironment[]> {
-  const assignments = await listDashboardPolicyAssignments();
+  const assignments = await listDashboardPolicyAssignments(scope);
   const policyAssignments: DashboardConsolePolicyAssignment[] = [];
   for (const assignment of assignments) {
     if (assignment.policyId === policyId) policyAssignments.push(assignment);
@@ -657,10 +596,11 @@ async function listPolicyRuntimeEnvironments(
 }
 
 async function publishPolicyRuntimeEnvironments(
+  scope: WalletRequestScope,
   environments: readonly DashboardConsoleEnvironment[],
 ): Promise<void> {
   for (const environment of environments) {
-    await publishCurrentDashboardRuntimeSnapshot({
+    await publishCurrentDashboardRuntimeSnapshot(scope, {
       projectId: environment.projectId,
       environmentId: environment.id,
     });

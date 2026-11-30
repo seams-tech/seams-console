@@ -11,6 +11,7 @@ import {
   updateDashboardPolicy,
   type DashboardConsolePolicy,
 } from '../policy-engine/consolePoliciesApi';
+import type { WalletRequestScope } from '../consoleWalletHttp';
 import { keccak256Bytes } from '@seams/mpc-wallet/client';
 import {
   ConsoleDecodeError,
@@ -267,9 +268,10 @@ function splitGasPolicyMutationInput(input: Record<string, unknown>): {
 }
 
 async function getDashboardGasSponsorshipPolicyById(
+  scope: WalletRequestScope,
   policyId: string,
 ): Promise<DashboardGasSponsorshipPolicy> {
-  const policies = await listDashboardPolicies();
+  const policies = await listDashboardPolicies(scope);
   const policyNamesById = new Map(
     policies.map((entry) => [entry.id, normalizeString(entry.name) || entry.id]),
   );
@@ -282,12 +284,13 @@ async function getDashboardGasSponsorshipPolicyById(
 }
 
 async function publishGasSponsorshipPolicy(
+  scope: WalletRequestScope,
   policy: DashboardConsolePolicy,
 ): Promise<DashboardConsolePolicy> {
   const rules = readObject(policy.rules);
   const projectId = normalizeString(rules.projectId);
   const environmentId = normalizeString(rules.environmentId);
-  const approval = await createDashboardApproval({
+  const approval = await createDashboardApproval(scope, {
     operationType: 'POLICY_PUBLISH',
     reason: `Publish gas sponsorship policy ${policy.name || policy.id}.`,
     ...(projectId ? { projectId } : {}),
@@ -296,28 +299,29 @@ async function publishGasSponsorshipPolicy(
     resourceId: policy.id,
     metadata: { policyId: policy.id, policyKind: policy.kind },
   });
-  const approved = await approveDashboardApproval({
+  const approved = await approveDashboardApproval(scope, {
     approvalId: approval.id,
     reason: 'Approved from Gas Sponsorship settings.',
   });
   if (approved.status !== 'APPROVED') {
     throw new Error(`Approval request ${approved.id} is ${approved.status}; expected APPROVED`);
   }
-  const published = await publishDashboardPolicy({
+  const published = await publishDashboardPolicy(scope, {
     policyId: policy.id,
     approvalId: approved.id,
   });
-  await republishRuntimeSnapshotForScope(readObject(published.rules));
+  await republishRuntimeSnapshotForScope(scope, readObject(published.rules));
   return published;
 }
 
 export async function listDashboardGasSponsorshipPolicies(
+  scope: WalletRequestScope,
   input: {
     environmentId?: string;
     projectId?: string;
   } = {},
 ): Promise<DashboardGasSponsorshipPolicy[]> {
-  const policies = await listDashboardPolicies();
+  const policies = await listDashboardPolicies(scope);
   const policyNamesById = new Map(
     policies.map((entry) => [entry.id, normalizeString(entry.name) || entry.id]),
   );
@@ -328,16 +332,17 @@ export async function listDashboardGasSponsorshipPolicies(
 }
 
 export async function createDashboardGasSponsorshipPolicy(
+  scope: WalletRequestScope,
   input: Record<string, unknown>,
 ): Promise<DashboardGasSponsorshipPolicy> {
   const { name, rules } = splitGasPolicyMutationInput(input);
-  const created = await createDashboardPolicy({
+  const created = await createDashboardPolicy(scope, {
     kind: 'GAS_SPONSORSHIP',
     name,
     rules,
   });
-  const published = await publishGasSponsorshipPolicy(created);
-  return await getDashboardGasSponsorshipPolicyById(published.id);
+  const published = await publishGasSponsorshipPolicy(scope, created);
+  return await getDashboardGasSponsorshipPolicyById(scope, published.id);
 }
 
 /**
@@ -346,30 +351,34 @@ export async function createDashboardGasSponsorshipPolicy(
  * Republish it so the new/updated policy takes effect immediately. The snapshot
  * is per-environment, so this only runs for environment-scoped mutations.
  */
-async function republishRuntimeSnapshotForScope(input: Record<string, unknown>): Promise<void> {
+async function republishRuntimeSnapshotForScope(
+  scope: WalletRequestScope,
+  input: Record<string, unknown>,
+): Promise<void> {
   const environmentId = normalizeString((input as { environmentId?: unknown }).environmentId);
   if (!environmentId) return;
   const projectId = normalizeString((input as { projectId?: unknown }).projectId);
-  await publishCurrentDashboardRuntimeSnapshot({
+  await publishCurrentDashboardRuntimeSnapshot(scope, {
     environmentId,
     ...(projectId ? { projectId } : {}),
   });
 }
 
 export async function updateDashboardGasSponsorshipPolicy(
+  scope: WalletRequestScope,
   policyIdRaw: string,
   input: Record<string, unknown>,
 ): Promise<DashboardGasSponsorshipPolicy> {
   const policyId = normalizeString(policyIdRaw);
   if (!policyId) throw new Error('Gas sponsorship policy id is required');
   const { name, rules } = splitGasPolicyMutationInput(input);
-  const updated = await updateDashboardPolicy({
+  const updated = await updateDashboardPolicy(scope, {
     policyId,
     ...(Object.prototype.hasOwnProperty.call(input, 'name') ? { name } : {}),
     rules,
   });
-  const published = await publishGasSponsorshipPolicy(updated);
-  return await getDashboardGasSponsorshipPolicyById(published.id);
+  const published = await publishGasSponsorshipPolicy(scope, updated);
+  return await getDashboardGasSponsorshipPolicyById(scope, published.id);
 }
 
 /**
@@ -379,31 +388,35 @@ export async function updateDashboardGasSponsorshipPolicy(
  * kind/scope/allowed actions so it decodes as invalid and vanishes from the list.
  */
 export async function setDashboardGasSponsorshipPolicyEnabled(
+  scope: WalletRequestScope,
   policyIdRaw: string,
   enabled: boolean,
 ): Promise<DashboardGasSponsorshipPolicy> {
   const policyId = normalizeString(policyIdRaw);
   if (!policyId) throw new Error('Gas sponsorship policy id is required');
-  const existing = (await listDashboardPolicies()).find((entry) => entry.id === policyId);
+  const existing = (await listDashboardPolicies(scope)).find((entry) => entry.id === policyId);
   if (!existing) throw new Error(`Gas sponsorship policy ${policyId} was not found`);
   const rules = { ...readObject(existing.rules), enabled };
-  const updated = await updateDashboardPolicy({ policyId, rules });
-  const published = await publishGasSponsorshipPolicy(updated);
-  return await getDashboardGasSponsorshipPolicyById(published.id);
+  const updated = await updateDashboardPolicy(scope, { policyId, rules });
+  const published = await publishGasSponsorshipPolicy(scope, updated);
+  return await getDashboardGasSponsorshipPolicyById(scope, published.id);
 }
 
 /**
  * Deletes a gas-sponsorship policy and republishes the environment runtime
  * snapshot so the relayer stops honoring it immediately.
  */
-export async function deleteDashboardGasSponsorshipPolicy(policyIdRaw: string): Promise<void> {
+export async function deleteDashboardGasSponsorshipPolicy(
+  scope: WalletRequestScope,
+  policyIdRaw: string,
+): Promise<void> {
   const policyId = normalizeString(policyIdRaw);
   if (!policyId) throw new Error('Gas sponsorship policy id is required');
-  const existing = (await listDashboardPolicies()).find((entry) => entry.id === policyId);
-  await deleteDashboardPolicy({ policyId });
+  const existing = (await listDashboardPolicies(scope)).find((entry) => entry.id === policyId);
+  await deleteDashboardPolicy(scope, { policyId });
   if (existing) {
     // Snapshot is resolved from the remaining policies, so this drops the
     // deleted policy from what the relayer sees.
-    await republishRuntimeSnapshotForScope(readObject(existing.rules));
+    await republishRuntimeSnapshotForScope(scope, readObject(existing.rules));
   }
 }

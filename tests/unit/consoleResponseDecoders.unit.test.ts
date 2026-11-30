@@ -1,9 +1,4 @@
 import { expect, test } from '@playwright/test';
-import { build } from 'esbuild';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import path from 'node:path';
-import { pathToFileURL } from 'node:url';
 import {
   CONSOLE_UNKNOWN_STATUS,
   decodeConsoleEnum,
@@ -15,64 +10,9 @@ import type * as BillingApi from '../../apps/wallet-console/src/core/dashboard/r
 import type * as ApprovalsApi from '../../apps/wallet-console/src/products/wallet/approvals/consoleApprovalsApi';
 import type * as GasSponsorshipApi from '../../apps/wallet-console/src/products/wallet/gas-sponsorship/consoleGasSponsorshipApi';
 import type * as PoliciesApi from '../../apps/wallet-console/src/products/wallet/policy-engine/consolePoliciesApi';
+import { answerConsoleRequests, loadConsoleModule } from './helpers/consoleModules';
 
-const appRoot = path.resolve(import.meta.dirname, '../../apps/wallet-console');
-const CONSOLE_BASE_URL = 'https://console.example.test';
-
-/** Bundles one Console API module for Node. The deployment and the Wallet SDK are stubs. */
-async function loadConsoleModule<T>(relativePath: string): Promise<T> {
-  const result = await build({
-    entryPoints: [path.join(appRoot, relativePath)],
-    bundle: true,
-    write: false,
-    format: 'esm',
-    platform: 'node',
-    tsconfig: path.join(appRoot, 'tsconfig.json'),
-    logLevel: 'silent',
-    plugins: [
-      {
-        name: 'console-stubs',
-        setup(builder) {
-          builder.onResolve({ filter: /^(@core\/runtime|@seams\/wallet\/advanced)$/ }, (args) => ({
-            path: args.path,
-            namespace: 'stub',
-          }));
-          builder.onLoad({ filter: /.*/, namespace: 'stub' }, (args) => ({
-            loader: 'js',
-            contents:
-              args.path === '@core/runtime'
-                ? `export const getActiveFrontendDeployment = () => ({ consoleBaseUrl: '${CONSOLE_BASE_URL}' });`
-                : [
-                    'export const parseWalletSessionLimits = (value) => value;',
-                    'export const keccak256Bytes = () => new Uint8Array(32);',
-                  ].join('\n'),
-          }));
-        },
-      },
-    ],
-  });
-  const directory = mkdtempSync(path.join(tmpdir(), 'console-decoders-'));
-  const file = path.join(directory, 'module.mjs');
-  writeFileSync(file, result.outputFiles[0]?.text ?? '');
-  try {
-    return (await import(pathToFileURL(file).href)) as T;
-  } finally {
-    rmSync(directory, { recursive: true, force: true });
-  }
-}
-
-/** Answers every Console request with one JSON body until the returned function runs. */
-function answerConsoleRequests(body: unknown): () => void {
-  const original = globalThis.fetch;
-  globalThis.fetch = async () =>
-    new Response(JSON.stringify(body), {
-      status: 200,
-      headers: { 'Content-Type': 'application/json' },
-    });
-  return () => {
-    globalThis.fetch = original;
-  };
-}
+const SCOPE = { projectId: 'project_1', environmentId: 'project_1:dev' };
 
 test('the decode rules never turn a missing or unknown value into a good one', () => {
   expect(decodeConsoleStatus('REVOKED')).toBe('REVOKED');
@@ -175,7 +115,7 @@ test('an approval decision or status that is not known is an error, not APPROVE 
 
   let restore = answerConsoleRequests({ ok: true, approvals: [approval] });
   try {
-    const [decoded] = await api.listDashboardApprovals();
+    const [decoded] = await api.listDashboardApprovals(SCOPE);
     expect(decoded?.status).toBe('REJECTED');
     expect(decoded?.decisions.map((entry) => entry.decision)).toEqual(['REJECT']);
   } finally {
@@ -187,14 +127,14 @@ test('an approval decision or status that is not known is an error, not APPROVE 
     approvals: [{ ...approval, decisions: [{ ...approval.decisions[0], decision: 'ABSTAIN' }] }],
   });
   try {
-    await expect(api.listDashboardApprovals()).rejects.toThrow('unknown approval decision');
+    await expect(api.listDashboardApprovals(SCOPE)).rejects.toThrow('unknown approval decision');
   } finally {
     restore();
   }
 
   restore = answerConsoleRequests({ ok: true, approvals: [{ ...approval, status: undefined }] });
   try {
-    await expect(api.listDashboardApprovals()).rejects.toThrow('has no approval status');
+    await expect(api.listDashboardApprovals(SCOPE)).rejects.toThrow('has no approval status');
   } finally {
     restore();
   }
@@ -216,7 +156,8 @@ test('the policy simulator refuses a decision it does not know and keeps an unkn
     policyVersion: 3,
     normalizedRequest: { action: 'transfer' },
   };
-  const simulate = () => api.simulateDashboardPolicy({ policyId: 'pol_1', action: 'transfer' });
+  const simulate = () =>
+    api.simulateDashboardPolicy(SCOPE, { policyId: 'pol_1', action: 'transfer' });
 
   let restore = answerConsoleRequests({ ok: true, simulation });
   try {
@@ -271,7 +212,7 @@ test('a gas sponsorship spend cap never reads as no cap or as a guessed period',
 
   let restore = answerConsoleRequests({ ok: true, policies: [policyWith(spendCap)] });
   try {
-    const [policy] = await api.listDashboardGasSponsorshipPolicies();
+    const [policy] = await api.listDashboardGasSponsorshipPolicies(SCOPE);
     expect(policy?.spendCap).toEqual(spendCap);
   } finally {
     restore();
@@ -288,7 +229,7 @@ test('a gas sponsorship spend cap never reads as no cap or as a guessed period',
   for (const [cap, message] of refused) {
     restore = answerConsoleRequests({ ok: true, policies: [policyWith(cap)] });
     try {
-      await expect(api.listDashboardGasSponsorshipPolicies()).rejects.toThrow(message);
+      await expect(api.listDashboardGasSponsorshipPolicies(SCOPE)).rejects.toThrow(message);
     } finally {
       restore();
     }

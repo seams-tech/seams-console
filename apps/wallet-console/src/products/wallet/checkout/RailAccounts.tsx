@@ -13,10 +13,10 @@ import { errorText, railLabel, shortKey } from './checkoutPresentation';
 import { isKnownRail, railKeyFields, railWebhookEvents } from './checkoutRails';
 import {
   connectCheckoutRail,
-  useCheckoutScope,
   type CheckoutRail,
   type CheckoutSettings,
 } from './consoleCheckoutApi';
+import { useWalletRequestScope } from '../consoleWalletHttp';
 
 function WebhookUrl(props: { readonly rail: CheckoutRail }): React.JSX.Element {
   const { rail } = props;
@@ -45,7 +45,7 @@ function ConnectModal(props: {
   const titleId = React.useId();
   const label = railLabel(rail.rail);
   const fields = railKeyFields(rail.rail);
-  const scope = useCheckoutScope();
+  const scope = useWalletRequestScope();
   const [keys, setKeys] = React.useState<Readonly<Record<string, string>>>({});
   const [error, setError] = React.useState('');
   const [sending, setSending] = React.useState(false);

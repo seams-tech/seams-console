@@ -1,8 +1,7 @@
 import React from 'react';
 import { t } from '@core/i18n';
-import { requireConsoleBaseUrl } from '@core/dashboard/consoleHttp';
-import { buildWalletAcceptHeaders, buildWalletJsonHeaders } from '../consoleWalletHttp';
-import { verifyConsoleStepUp } from '../consoleStepUp';
+import { useWalletRequestScope, type WalletRequestScope } from '../consoleWalletHttp';
+import { decideCliApproval, readCliApproval } from './cliApprovalRequests';
 
 type Details = {
   id: string;
@@ -58,12 +57,13 @@ function parseState(value: unknown): State {
       throw new Error(t('derivationRestoreParseState'));
   }
 }
-async function load(id: string, setState: React.Dispatch<React.SetStateAction<State>>) {
+async function load(
+  scope: WalletRequestScope,
+  id: string,
+  setState: React.Dispatch<React.SetStateAction<State>>,
+) {
   try {
-    const response = await fetch(
-      `${requireConsoleBaseUrl()}${path}/request?id=${encodeURIComponent(id)}`,
-      { credentials: 'include', headers: buildWalletAcceptHeaders() },
-    );
+    const response = await readCliApproval(scope, path, id);
     if (!response.ok) throw new Error(t('derivationRestoreSelectOrgEnv'));
     setState(parseState(await response.json()));
   } catch (error) {
@@ -74,19 +74,14 @@ async function load(id: string, setState: React.Dispatch<React.SetStateAction<St
   }
 }
 async function decide(
+  scope: WalletRequestScope,
   action: 'approve' | 'deny',
   details: Details,
   setState: React.Dispatch<React.SetStateAction<State>>,
 ) {
   setState({ kind: 'submitting', details });
   try {
-    await verifyConsoleStepUp();
-    const response = await fetch(`${requireConsoleBaseUrl()}${path}/${action}`, {
-      method: 'POST',
-      credentials: 'include',
-      headers: buildWalletJsonHeaders(),
-      body: JSON.stringify({ id: details.id }),
-    });
+    const response = await decideCliApproval(scope, path, action, details.id);
     if (!response.ok) {
       const failure: unknown = await response.json();
       throw new Error(restoreApprovalError(failure));
@@ -99,8 +94,12 @@ async function decide(
     });
   }
 }
-function begin(id: string, setState: React.Dispatch<React.SetStateAction<State>>): void {
-  void load(id, setState);
+function begin(
+  scope: WalletRequestScope,
+  id: string,
+  setState: React.Dispatch<React.SetStateAction<State>>,
+): void {
+  void load(scope, id, setState);
 }
 function message(state: State): string {
   switch (state.kind) {
@@ -124,14 +123,19 @@ function message(state: State): string {
 export function CliRestoreApproval({ id }: { id: string }) {
   const dialogRef = React.useRef<HTMLDialogElement | null>(null);
   const titleId = React.useId();
+  const scope = useWalletRequestScope();
   // Effect bodies are standalone to keep the component readable.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   React.useEffect(openRestoreDialog.bind(null, dialogRef), []);
   const [state, setState] = React.useState<State>({ kind: 'loading' });
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  React.useEffect(begin.bind(null, id, setState), [id]);
+  React.useEffect(begin.bind(null, scope, id, setState), [scope, id]);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  React.useEffect(pollApprovedRestore.bind(null, state.kind, id, setState), [state.kind, id]);
+  React.useEffect(pollApprovedRestore.bind(null, scope, state.kind, id, setState), [
+    scope,
+    state.kind,
+    id,
+  ]);
   return (
     <dialog
       ref={dialogRef}
@@ -194,7 +198,7 @@ export function CliRestoreApproval({ id }: { id: string }) {
                 type="button"
                 className="dashboard-pagination-button"
                 disabled={state.kind === 'submitting'}
-                onClick={decide.bind(null, 'deny', state.details, setState)}
+                onClick={decide.bind(null, scope, 'deny', state.details, setState)}
               >
                 {t('derivationDeny')}
               </button>
@@ -202,7 +206,7 @@ export function CliRestoreApproval({ id }: { id: string }) {
                 type="button"
                 className="dashboard-pagination-button dashboard-pagination-button--primary"
                 disabled={state.kind === 'submitting'}
-                onClick={decide.bind(null, 'approve', state.details, setState)}
+                onClick={decide.bind(null, scope, 'approve', state.details, setState)}
               >
                 {state.kind === 'submitting'
                   ? t('derivationVerifying')
@@ -224,7 +228,7 @@ export function CliRestoreApproval({ id }: { id: string }) {
         <button
           type="button"
           className="dashboard-pagination-button"
-          onClick={load.bind(null, id, setState)}
+          onClick={load.bind(null, scope, id, setState)}
         >
           {t('derivationTryAgain')}
         </button>
@@ -275,11 +279,12 @@ function restoreApprovalError(value: unknown): string {
 }
 
 function pollApprovedRestore(
+  scope: WalletRequestScope,
   kind: State['kind'],
   id: string,
   setState: React.Dispatch<React.SetStateAction<State>>,
 ): (() => void) | undefined {
   if (kind !== 'approved') return;
-  const interval = window.setInterval(load.bind(null, id, setState), 3000);
+  const interval = window.setInterval(load.bind(null, scope, id, setState), 3000);
   return window.clearInterval.bind(window, interval);
 }

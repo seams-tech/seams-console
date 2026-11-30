@@ -1,9 +1,8 @@
 import React from 'react';
 import { t } from '@core/i18n';
-import { requireConsoleBaseUrl } from '@core/dashboard/consoleHttp';
-import { buildWalletAcceptHeaders, buildWalletJsonHeaders } from '../consoleWalletHttp';
+import { useWalletRequestScope, type WalletRequestScope } from '../consoleWalletHttp';
+import { decideCliApproval, readCliApproval } from './cliApprovalRequests';
 import { VerificationMethodChoice, type VerificationMethod } from './VerificationMethodChoice';
-import { verifyConsoleStepUp } from '../consoleStepUp';
 
 type RequestDetails = {
   id: string;
@@ -61,14 +60,12 @@ function parseState(value: unknown): State {
   }
 }
 async function loadBackup(
+  scope: WalletRequestScope,
   id: string,
   setState: React.Dispatch<React.SetStateAction<State>>,
 ): Promise<void> {
   try {
-    const response = await fetch(
-      `${requireConsoleBaseUrl()}${path}/request?id=${encodeURIComponent(id)}`,
-      { credentials: 'include', headers: buildWalletAcceptHeaders() },
-    );
+    const response = await readCliApproval(scope, path, id);
     if (!response.ok) throw new Error(t('derivationUnableToReadThisRequest'));
     setState(parseState(await response.json()));
   } catch (error) {
@@ -79,19 +76,14 @@ async function loadBackup(
   }
 }
 async function approveBackup(
+  scope: WalletRequestScope,
   action: 'approve' | 'deny',
   details: RequestDetails,
   setState: React.Dispatch<React.SetStateAction<State>>,
 ): Promise<void> {
   setState({ kind: 'submitting', details });
   try {
-    await verifyConsoleStepUp();
-    const response = await fetch(`${requireConsoleBaseUrl()}${path}/${action}`, {
-      method: 'POST',
-      credentials: 'include',
-      headers: buildWalletJsonHeaders(),
-      body: JSON.stringify({ id: details.id }),
-    });
+    const response = await decideCliApproval(scope, path, action, details.id);
     if (!response.ok) throw new Error(t('derivationBackupApprovalFailed'));
     setState(parseState(await response.json()));
   } catch (error) {
@@ -104,11 +96,12 @@ async function approveBackup(
 export function CliBackupApproval({ id }: { id: string }) {
   const dialogRef = React.useRef<HTMLDialogElement | null>(null);
   const titleId = React.useId();
+  const scope = useWalletRequestScope();
   const [state, setState] = React.useState<State>({ kind: 'loading' });
   const [verificationMethod, setVerificationMethod] = React.useState<VerificationMethod>('passkey');
   // Effect bodies are standalone to keep the component readable.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  React.useEffect(loadApprovalEffect.bind(null, id, setState), [id]);
+  React.useEffect(loadApprovalEffect.bind(null, scope, id, setState), [scope, id]);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   React.useEffect(openBackupDialog.bind(null, dialogRef), []);
   return (
@@ -184,14 +177,14 @@ export function CliBackupApproval({ id }: { id: string }) {
                     ? t('derivationVerifying')
                     : t('derivationApproveDownload'),
                 confirmLabel: t('derivationVerifyAndApprove'),
-                onConfirm: approveBackup.bind(null, 'approve', state.details, setState),
+                onConfirm: approveBackup.bind(null, scope, 'approve', state.details, setState),
               }}
             />
             <button
               type="button"
               className="dashboard-pagination-button"
               disabled={state.kind === 'submitting'}
-              onClick={approveBackup.bind(null, 'deny', state.details, setState)}
+              onClick={approveBackup.bind(null, scope, 'deny', state.details, setState)}
             >
               {t('derivationDeny')}
             </button>
@@ -213,10 +206,11 @@ function dismissBackupApproval(): void {
   window.history.replaceState(window.history.state, '', url);
 }
 function loadApprovalEffect(
+  scope: WalletRequestScope,
   id: string,
   setState: React.Dispatch<React.SetStateAction<State>>,
 ): void {
-  void loadBackup(id, setState);
+  void loadBackup(scope, id, setState);
 }
 function approvalMessage(state: Exclude<State, { kind: 'pending' | 'submitting' }>): string {
   switch (state.kind) {

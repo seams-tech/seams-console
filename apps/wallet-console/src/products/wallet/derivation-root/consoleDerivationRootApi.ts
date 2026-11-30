@@ -1,7 +1,11 @@
 import { recoveryBackupConflictMessage } from './derivationRootPresentation';
 import { consoleErrorMessage, parseConsoleJson } from '@core/dashboard/consoleHttp';
 import { sendWithConsoleStepUp } from '../consoleStepUp';
-import { fetchWalletConsole, isResponseObject } from '../consoleWalletHttp';
+import {
+  fetchWalletConsole,
+  isResponseObject,
+  type WalletRequestScope,
+} from '../consoleWalletHttp';
 import type {
   TenantRootRecoveryBackupV1,
   TenantRootRecoveryGovernanceV1,
@@ -51,12 +55,17 @@ export type DashboardRotationOutcome =
       readonly receiptDigest?: never;
     };
 
-async function rotationPost(path: string, body: unknown): Promise<Response> {
+async function rotationPost(
+  scope: WalletRequestScope,
+  path: string,
+  body: unknown,
+): Promise<Response> {
   return fetchWalletConsole({
     method: 'POST',
     path,
     body,
     operation: 'Operational share rotation',
+    scope,
   });
 }
 
@@ -98,12 +107,14 @@ function rotationOutcome(body: unknown, operationId: string): DashboardRotationO
 }
 
 export async function readOperationalShareRotation(
+  scope: WalletRequestScope,
   operationId: string,
 ): Promise<DashboardRotationOutcome> {
   const response = await fetchWalletConsole({
     method: 'GET',
     path: `${ROTATION_STATUS_PATH}?operationId=${encodeURIComponent(operationId)}`,
     operation: 'Rotation status',
+    scope,
   });
   const body: unknown = await parseConsoleJson(response);
   if (!response.ok || !isResponseObject(body) || body.ok !== true)
@@ -144,11 +155,14 @@ export type DashboardDerivationRootStatus =
     }
   | { readonly kind: 'not_provisioned'; readonly status?: never };
 
-export async function readDerivationRootSecurityStatus(): Promise<DashboardDerivationRootStatus> {
+export async function readDerivationRootSecurityStatus(
+  scope: WalletRequestScope,
+): Promise<DashboardDerivationRootStatus> {
   const response = await fetchWalletConsole({
     method: 'GET',
     path: STATUS_PATH,
     operation: 'Derivation root status request',
+    scope,
   });
   const raw: unknown = await parseConsoleJson(response);
   if (response.status === 404 && isResponseObject(raw) && raw.code === 'tenant_root_not_active') {
@@ -184,11 +198,12 @@ export async function readDerivationRootSecurityStatus(): Promise<DashboardDeriv
 }
 
 /** Submits or resumes one operation, verifying the console passkey when required. */
-export async function startOperationalShareRotation(input: {
-  readonly operationId: string;
-}): Promise<DashboardRotationOutcome> {
-  const { response, body } = await sendWithConsoleStepUp(() =>
-    rotationPost(ROTATION_PATH, { operationId: input.operationId }),
+export async function startOperationalShareRotation(
+  scope: WalletRequestScope,
+  input: { readonly operationId: string },
+): Promise<DashboardRotationOutcome> {
+  const { response, body } = await sendWithConsoleStepUp(scope, () =>
+    rotationPost(scope, ROTATION_PATH, { operationId: input.operationId }),
   );
   if (response.status >= 500 && !(isResponseObject(body) && body.code === 'dispatch_uncertain')) {
     throw new Error('The rotation outcome is unknown. Retry to resume this operation.');
@@ -236,14 +251,17 @@ type CustodyResponse = {
   readonly expiresAt?: string;
 };
 
-async function custodyMutation<T>(input: {
-  readonly path: string;
-  readonly body: Record<string, unknown>;
-  readonly operation: string;
-  readonly parseResult: (value: unknown) => T | null;
-}): Promise<DashboardCustodyOutcome<T>> {
-  const { response, body: raw } = await sendWithConsoleStepUp(() =>
-    rotationPost(input.path, input.body),
+async function custodyMutation<T>(
+  scope: WalletRequestScope,
+  input: {
+    readonly path: string;
+    readonly body: Record<string, unknown>;
+    readonly operation: string;
+    readonly parseResult: (value: unknown) => T | null;
+  },
+): Promise<DashboardCustodyOutcome<T>> {
+  const { response, body: raw } = await sendWithConsoleStepUp(scope, () =>
+    rotationPost(scope, input.path, input.body),
   );
   const body = raw as CustodyResponse | null;
   if (
@@ -280,11 +298,14 @@ async function custodyMutation<T>(input: {
 }
 
 /** Installs one recovery governance branch, or records the request for approval. */
-export async function setRecoveryGovernance(input: {
-  readonly choice: DashboardRecoveryGovernanceChoice;
-  readonly idempotencyKey: string;
-}): Promise<DashboardCustodyOutcome<TenantRootRecoveryGovernanceV1>> {
-  return await custodyMutation({
+export async function setRecoveryGovernance(
+  scope: WalletRequestScope,
+  input: {
+    readonly choice: DashboardRecoveryGovernanceChoice;
+    readonly idempotencyKey: string;
+  },
+): Promise<DashboardCustodyOutcome<TenantRootRecoveryGovernanceV1>> {
+  return await custodyMutation(scope, {
     path: GOVERNANCE_PATH,
     body: { governance: input.choice, idempotencyKey: input.idempotencyKey },
     operation: 'Recovery governance request',
@@ -297,10 +318,11 @@ export async function setRecoveryGovernance(input: {
 }
 
 /** Creates or replaces the recovery backup, or records the request for approval. */
-export async function createRecoveryBackup(input: {
-  readonly idempotencyKey: string;
-}): Promise<DashboardCustodyOutcome<TenantRootRecoveryBackupV1>> {
-  return await custodyMutation({
+export async function createRecoveryBackup(
+  scope: WalletRequestScope,
+  input: { readonly idempotencyKey: string },
+): Promise<DashboardCustodyOutcome<TenantRootRecoveryBackupV1>> {
+  return await custodyMutation(scope, {
     path: BACKUP_PATH,
     body: { idempotencyKey: input.idempotencyKey },
     operation: 'Recovery backup request',
@@ -334,24 +356,29 @@ function decodeBase64Url(value: string): Uint8Array {
  * rather than durable: only the CLI can say a file reached disk.
  */
 async function requestRecoveryArtifact(
+  scope: WalletRequestScope,
   artifact: 'deriver_a_package' | 'deriver_b_package' | 'manifest',
 ): Promise<Response> {
   const operation = 'Recovery artifact download';
   if (artifact === 'manifest') {
-    return fetchWalletConsole({ method: 'GET', path: MANIFEST_PATH, operation });
+    return fetchWalletConsole({ method: 'GET', path: MANIFEST_PATH, operation, scope });
   }
   const role = artifact === 'deriver_a_package' ? 'deriver_a' : 'deriver_b';
-  return fetchWalletConsole({ method: 'POST', path: ROLE_PACKAGE_PATH, body: { role }, operation });
+  const body = { role };
+  return fetchWalletConsole({ method: 'POST', path: ROLE_PACKAGE_PATH, body, operation, scope });
 }
 
-export async function downloadRecoveryArtifact(input: {
-  readonly artifact: 'deriver_a_package' | 'deriver_b_package' | 'manifest';
-  readonly environmentKey: string;
-  readonly recoverySetId: string;
-}): Promise<DashboardRecoveryArtifact> {
+export async function downloadRecoveryArtifact(
+  scope: WalletRequestScope,
+  input: {
+    readonly artifact: 'deriver_a_package' | 'deriver_b_package' | 'manifest';
+    readonly environmentKey: string;
+    readonly recoverySetId: string;
+  },
+): Promise<DashboardRecoveryArtifact> {
   const isManifest = input.artifact === 'manifest';
-  const { response, body } = await sendWithConsoleStepUp(() =>
-    requestRecoveryArtifact(input.artifact),
+  const { response, body } = await sendWithConsoleStepUp(scope, () =>
+    requestRecoveryArtifact(scope, input.artifact),
   );
   if (
     !response.ok ||
@@ -377,12 +404,16 @@ export async function downloadRecoveryArtifact(input: {
   };
 }
 
-export async function createDerivationRoot(operationId: string): Promise<void> {
+export async function createDerivationRoot(
+  scope: WalletRequestScope,
+  operationId: string,
+): Promise<void> {
   const response = await fetchWalletConsole({
     method: 'POST',
     path: '/console/tenant-root/creation',
     body: { operationId },
     operation: 'Create derivation root',
+    scope,
   });
   const body: unknown = await parseConsoleJson(response);
   if (!response.ok || !isResponseObject(body) || body.ok !== true || body.status !== 'ACTIVE') {
@@ -403,10 +434,11 @@ function parseCommittedPair(value: unknown): true | null {
     ? true
     : null;
 }
-export async function commitRecoveryKeys(input: {
-  readonly idempotencyKey: string;
-}): Promise<DashboardCustodyOutcome<true>> {
-  return custodyMutation({
+export async function commitRecoveryKeys(
+  scope: WalletRequestScope,
+  input: { readonly idempotencyKey: string },
+): Promise<DashboardCustodyOutcome<true>> {
+  return custodyMutation(scope, {
     path: '/console/tenant-root/security/recipients/commit',
     body: input,
     operation: 'Recovery key commitment',

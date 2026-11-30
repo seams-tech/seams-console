@@ -26,6 +26,7 @@ import {
 import { ChevronRightIcon, WalletCardsIcon } from '@core/dashboard/icons/SidebarIcons';
 import { useDashboardConsoleSession } from '@core/dashboard/consoleSession';
 import { useDashboardSelectedContext } from '@core/dashboard/selectedContext';
+import { useWalletRequestScope } from '../consoleWalletHttp';
 import { listDashboardPolicies } from '../policy-engine/consolePoliciesApi';
 import {
   formatWalletBalanceMinor,
@@ -229,6 +230,7 @@ function WalletChainBalances(props: { wallet: DashboardConsoleWallet }): React.J
 export function UserWalletsListPage(): React.JSX.Element {
   const session = useDashboardConsoleSession();
   const selectedContext = useDashboardSelectedContext();
+  const scope = useWalletRequestScope();
   const [query, setQuery] = React.useState<string>('');
   const [wallets, setWallets] = React.useState<DashboardConsoleWallet[]>([]);
   const [loading, setLoading] = React.useState<boolean>(true);
@@ -274,7 +276,7 @@ export function UserWalletsListPage(): React.JSX.Element {
     }
 
     let cancelled = false;
-    listDashboardPolicies()
+    listDashboardPolicies(scope)
       .then((policies) => {
         if (cancelled) return;
         const nextOptions: WalletFilterOption[] = [{ value: '', label: ANY_POLICY_LABEL }];
@@ -298,7 +300,7 @@ export function UserWalletsListPage(): React.JSX.Element {
     return () => {
       cancelled = true;
     };
-  }, [session.claims, session.loading]);
+  }, [scope, session.claims, session.loading]);
 
   React.useEffect(() => {
     setPolicyOptions((current) => {
@@ -349,13 +351,13 @@ export function UserWalletsListPage(): React.JSX.Element {
         let allWallets: DashboardConsoleWallet[] = [];
         for (;;) {
           const page = await (searchMode
-            ? searchDashboardWallets({
+            ? searchDashboardWallets(scope, {
                 q: trimmedQuery,
                 limit: 100,
                 ...(cursor ? { cursor } : {}),
                 ...walletRequest,
               })
-            : listDashboardWallets({
+            : listDashboardWallets(scope, {
                 limit: 100,
                 ...(cursor ? { cursor } : {}),
                 ...walletRequest,
@@ -367,7 +369,7 @@ export function UserWalletsListPage(): React.JSX.Element {
         }
         if (cancelled) return;
         setWallets(allWallets);
-        void refreshDashboardWalletBalances(allWallets.slice(0, 10))
+        void refreshDashboardWalletBalances(scope, allWallets.slice(0, 10))
           .then((refreshedWallets) => {
             if (cancelled || refreshedWallets.length === 0) return;
             setWallets((current) => replaceDashboardWallets(current, refreshedWallets));
@@ -390,6 +392,7 @@ export function UserWalletsListPage(): React.JSX.Element {
       if (timeoutId !== undefined) window.clearTimeout(timeoutId);
     };
   }, [
+    scope,
     searchMode,
     session.claims,
     session.errorMessage,

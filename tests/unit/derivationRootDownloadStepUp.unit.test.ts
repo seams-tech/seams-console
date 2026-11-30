@@ -19,15 +19,18 @@ test(`recovery artifact download: ${mode}`, async ({ page }) => {
         builder.onResolve({ filter: /^@core\/runtime$/ }, () => ({ path: 'runtime', namespace: 'stub' }));
         builder.onLoad({ filter: /.*/, namespace: 'stub' }, () => ({ contents: `
           export const getActiveFrontendDeployment = () => ({ consoleBaseUrl: 'http://localhost:4004' });
+          export const consoleDeploymentFor = getActiveFrontendDeployment;
         ` }));
       },
     }],
   });
   let verified = mode === 'fresh' || mode === 'changed-set';
   const requests: string[] = [];
+  const environments = new Set<string | null>();
   await page.route('**/console/**', async route => {
     const pathname = new URL(route.request().url()).pathname;
     requests.push(pathname);
+    environments.add(route.request().headers()['x-console-environment-id'] ?? null);
     if (pathname.endsWith('/options')) {
       await route.fulfill({ json: { ok: true, options: '{}' } });
     } else if (pathname.endsWith('/verify')) {
@@ -41,6 +44,8 @@ test(`recovery artifact download: ${mode}`, async ({ page }) => {
         : { status: 403, json: { ok: false, code: 'step_up_required', error: { kind: 'stale' } } });
     }
   });
+  // A blank page of the Console origin: the test needs no server.
+  await page.route('http://localhost:4004/', route => route.fulfill({ contentType: 'text/html', body: '<!doctype html>' }));
   await page.goto('http://localhost:4004');
   await page.evaluate(`window.cancelPasskey = ${mode === 'cancel'}`);
   await page.evaluate(`
@@ -57,8 +62,9 @@ test(`recovery artifact download: ${mode}`, async ({ page }) => {
   await page.addScriptTag({ content: bundle.outputFiles[0].text });
   const result = await page.evaluate(`(async () => {
     try {
-    const a = await window.downloadArtifact({ artifact: 'deriver_a_package', environmentKey: 'dev', recoverySetId: 'set' });
-    await window.downloadArtifact({ artifact: 'deriver_b_package', environmentKey: 'dev', recoverySetId: 'set' });
+    const scope = { projectId: 'project-a', environmentId: 'project-a:dev' };
+    const a = await window.downloadArtifact(scope, { artifact: 'deriver_a_package', environmentKey: 'dev', recoverySetId: 'set' });
+    await window.downloadArtifact(scope, { artifact: 'deriver_b_package', environmentKey: 'dev', recoverySetId: 'set' });
     return { bytes: Array.from(a.bytes) };
     } catch (error) { return { error: error.message }; }
   })()`);
@@ -71,5 +77,7 @@ test(`recovery artifact download: ${mode}`, async ({ page }) => {
   expect(await page.evaluate('window.passkeyPrompts')).toBe(expectedPrompts);
   const packageRequests = requests.filter(request => request.endsWith('/package'));
   expect(packageRequests).toHaveLength(mode === 'stale' ? 3 : mode === 'fresh' || mode === 'still-stale' ? 2 : 1);
+  // The passkey requests go with the download to the environment of the page.
+  expect([...environments]).toEqual(['project-a:dev']);
 });
 }

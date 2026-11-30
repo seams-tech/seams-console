@@ -1,14 +1,10 @@
-import {
-  consoleErrorMessage,
-  parseConsoleJson,
-  requireConsoleBaseUrl,
-} from '@core/dashboard/consoleHttp';
+import { consoleErrorMessage, parseConsoleJson } from '@core/dashboard/consoleHttp';
 import {
   DashboardBillingApiError,
   parseDashboardBillingAccountActivityEntry,
   type DashboardBillingAccountActivityEntry,
 } from '@core/dashboard/routes/billing/consoleBillingApi';
-import { buildWalletAcceptHeaders } from '../consoleWalletHttp';
+import { fetchWalletConsole, type WalletRequestScope } from '../consoleWalletHttp';
 
 export interface DashboardSponsoredExecutionHistoryEntry {
   id: string;
@@ -284,12 +280,15 @@ function responseObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
-async function fetchJson(path: string): Promise<Record<string, unknown>> {
-  const response = await fetch(`${requireConsoleBaseUrl()}${path}`, {
+async function fetchJson(
+  scope: WalletRequestScope,
+  path: string,
+): Promise<Record<string, unknown>> {
+  const response = await fetchWalletConsole({
     method: 'GET',
-    headers: buildWalletAcceptHeaders(),
-    credentials: 'include',
-    cache: 'no-store',
+    path,
+    operation: 'Wallet execution history request',
+    scope,
   });
   const body: unknown = await parseConsoleJson(response);
   if (!response.ok || !responseObject(body) || body.ok !== true) {
@@ -304,6 +303,7 @@ async function fetchJson(path: string): Promise<Record<string, unknown>> {
 }
 
 export async function listDashboardSponsoredExecutionHistory(
+  scope: WalletRequestScope,
   input: DashboardSponsoredExecutionHistoryRequest,
 ): Promise<DashboardSponsoredExecutionHistoryPage> {
   const params = new URLSearchParams();
@@ -321,6 +321,7 @@ export async function listDashboardSponsoredExecutionHistory(
   }
   const suffix = params.toString();
   const body = (await fetchJson(
+    scope,
     `/console/billing/sponsored-executions${suffix ? `?${suffix}` : ''}`,
   )) as ConsoleSponsoredExecutionHistoryResponse;
   const page = decodeSponsoredExecutionHistoryPage(body.page);
@@ -329,6 +330,7 @@ export async function listDashboardSponsoredExecutionHistory(
 }
 
 export async function listDashboardSponsoredExecutionReconciliation(
+  scope: WalletRequestScope,
   input: DashboardSponsoredExecutionHistoryRequest,
 ): Promise<DashboardSponsoredExecutionReconciliationPage> {
   const params = new URLSearchParams();
@@ -346,6 +348,7 @@ export async function listDashboardSponsoredExecutionReconciliation(
   }
   const suffix = params.toString();
   const body = (await fetchJson(
+    scope,
     `/console/billing/sponsored-executions/reconciliation${suffix ? `?${suffix}` : ''}`,
   )) as ConsoleSponsoredExecutionReconciliationResponse;
   const page = decodeSponsoredExecutionReconciliationPage(body.page);

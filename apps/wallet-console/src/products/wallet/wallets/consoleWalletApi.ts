@@ -2,13 +2,8 @@ import {
   consoleWalletKeyString,
   type ConsoleWalletKey,
 } from '@seams-internal/wallet-console-shared';
-import {
-  consoleErrorMessage,
-  fetchConsoleEndpoint,
-  parseConsoleJson,
-  requireConsoleBaseUrl,
-} from '@core/dashboard/consoleHttp';
-import { buildWalletAcceptHeaders, buildWalletJsonHeaders } from '../consoleWalletHttp';
+import { consoleErrorMessage, parseConsoleJson } from '@core/dashboard/consoleHttp';
+import { fetchWalletConsole, type WalletRequestScope } from '../consoleWalletHttp';
 
 export interface DashboardConsoleWallet extends ConsoleWalletKey {
   address: string;
@@ -182,23 +177,16 @@ function decodeWalletPage(body: ConsoleWalletPageResponse | null): DashboardCons
   };
 }
 
-async function fetchWalletPage(pathWithQuery: string): Promise<DashboardConsoleWalletPage> {
-  const base = requireConsoleBaseUrl();
-
-  const response = await fetchConsoleEndpoint(
-    `${base}${pathWithQuery}`,
-    {
-      method: 'GET',
-      headers: buildWalletAcceptHeaders(),
-      credentials: 'include',
-      cache: 'no-store',
-    },
-    {
-      baseUrl: base,
-      path: pathWithQuery,
-      operation: 'Console wallet request',
-    },
-  );
+async function fetchWalletPage(
+  scope: WalletRequestScope,
+  pathWithQuery: string,
+): Promise<DashboardConsoleWalletPage> {
+  const response = await fetchWalletConsole({
+    method: 'GET',
+    path: pathWithQuery,
+    operation: 'Console wallet request',
+    scope,
+  });
   const body = (await parseConsoleJson(response)) as ConsoleWalletPageResponse | null;
 
   if (!response.ok || body?.ok !== true) {
@@ -209,6 +197,7 @@ async function fetchWalletPage(pathWithQuery: string): Promise<DashboardConsoleW
 }
 
 export async function listDashboardWallets(
+  scope: WalletRequestScope,
   input: DashboardConsoleWalletListInput = {},
 ): Promise<DashboardConsoleWalletPage> {
   const params = new URLSearchParams();
@@ -221,10 +210,11 @@ export async function listDashboardWallets(
   if (input.policyId) params.set('policyId', input.policyId);
   if (input.sortBy) params.set('sortBy', input.sortBy);
   if (input.sortOrder) params.set('sortOrder', input.sortOrder);
-  return fetchWalletPage(`/console/wallets?${params.toString()}`);
+  return fetchWalletPage(scope, `/console/wallets?${params.toString()}`);
 }
 
 export async function searchDashboardWallets(
+  scope: WalletRequestScope,
   input: DashboardConsoleWalletListInput & { q: string },
 ): Promise<DashboardConsoleWalletPage> {
   const q = String(input.q || '').trim();
@@ -240,10 +230,11 @@ export async function searchDashboardWallets(
   if (input.policyId) params.set('policyId', input.policyId);
   if (input.sortBy) params.set('sortBy', input.sortBy);
   if (input.sortOrder) params.set('sortOrder', input.sortOrder);
-  return fetchWalletPage(`/console/wallets/search?${params.toString()}`);
+  return fetchWalletPage(scope, `/console/wallets/search?${params.toString()}`);
 }
 
 export async function refreshDashboardWalletBalances(
+  scope: WalletRequestScope,
   wallets: readonly ConsoleWalletKey[],
 ): Promise<DashboardConsoleWallet[]> {
   if (wallets.length === 0) return [];
@@ -252,23 +243,14 @@ export async function refreshDashboardWalletBalances(
     projectId: wallet.projectId,
     environmentId: wallet.environmentId,
   }));
-  const base = requireConsoleBaseUrl();
   const path = '/console/wallets/balances/refresh';
-  const response = await fetchConsoleEndpoint(
-    `${base}${path}`,
-    {
-      method: 'POST',
-      headers: buildWalletJsonHeaders(),
-      credentials: 'include',
-      cache: 'no-store',
-      body: JSON.stringify({ wallets: requestedWallets }),
-    },
-    {
-      baseUrl: base,
-      path,
-      operation: 'Console wallet balance refresh',
-    },
-  );
+  const response = await fetchWalletConsole({
+    method: 'POST',
+    path,
+    body: { wallets: requestedWallets },
+    operation: 'Console wallet balance refresh',
+    scope,
+  });
   const body = (await parseConsoleJson(response)) as ConsoleWalletPageResponse | null;
   if (!response.ok || body?.ok !== true) {
     throw new Error(consoleErrorMessage(response, body, 'Console wallet balance refresh failed'));
