@@ -113,6 +113,8 @@ export type CheckoutRail = {
 export type CheckoutSettings = {
   /** Null until the first save makes the checkout of this environment. */
   readonly config: CheckoutConfig | null;
+  /** A save names this version, and the checkout refuses it when it has another one. 0 at first. */
+  readonly configVersion: number;
   readonly rails: readonly CheckoutRail[];
   readonly accounts: readonly {
     readonly rail: string;
@@ -205,6 +207,7 @@ function decodeSettings(raw: unknown): CheckoutSettings {
   const row = decodeRow(raw, 'checkout');
   return {
     config: row.config === null ? null : decodeConfig(row.config),
+    configVersion: decodeConsoleMinorAmount(row.configVersion, 'settings version'),
     rails: decodeRows(row.rails, 'providers', (entry) => {
       const rail = decodeRow(entry, 'provider');
       return {
@@ -250,6 +253,8 @@ function refusalText(code: string): string | null {
       return t('checkoutUnavailable');
     case 'review_outdated':
       return t('checkoutReviewOutdated');
+    case 'config_outdated':
+      return t('checkoutSettingsChanged');
     case 'reference_reused':
       return t('checkoutRefundReferenceUsed');
     default:
@@ -278,19 +283,14 @@ async function read(scope: WalletRequestScope, path: string): Promise<unknown> {
   return readAnswer(response, await parseConsoleJson(response));
 }
 
-/**
- * A change. The server asks for fresh step-up when the change needs it. `check` runs before each
- * send, so also after the passkey, and stops the change with an error.
- */
+/** A change. The server asks for fresh step-up when the change needs it. */
 async function change(
   scope: WalletRequestScope,
   method: 'POST' | 'PUT',
   path: string,
   body: unknown,
-  check?: () => Promise<void>,
 ): Promise<unknown> {
   const answer = await sendWithConsoleStepUp(scope, async () => {
-    await check?.();
     try {
       return await fetchWalletConsole({
         method,
@@ -384,34 +384,26 @@ export function endCheckoutReview(
 }
 
 /**
- * Saves the settings that the member made from `base`, the settings that the page read. A save
- * replaces all settings, so it is not sent when the checkout has other settings than `base`: it
- * would undo the change of another member. Returns the saved settings, and the event secret when
+ * Saves the settings that the member made from the settings of version `read`. A save replaces
+ * all settings, so the checkout refuses it when it has a newer version: it would undo the change
+ * of another member. Returns the saved settings with their version, and the event secret when
  * this save made the checkout. The secret is not given again.
  */
 export async function saveCheckoutConfig(
   scope: WalletRequestScope,
-  base: CheckoutConfig | null,
+  read: number,
   config: CheckoutConfig,
-): Promise<{ readonly config: CheckoutConfig; readonly eventSecret: string | null }> {
-  async function unchanged(): Promise<void> {
-    let current: CheckoutConfig | null;
-    try {
-      current = (await readCheckoutSettings(scope)).config;
-    } catch (failure: unknown) {
-      // The change was not sent, so it was not made.
-      const code = failure instanceof CheckoutRequestError ? failure.code : '';
-      const message = failure instanceof Error && failure.message ? failure.message : '';
-      throw new CheckoutRequestError(code, false, message || t('checkoutLoadFailed'));
-    }
-    if (JSON.stringify(current) !== JSON.stringify(base)) {
-      throw new CheckoutRequestError('settings_changed', false, t('checkoutSettingsChanged'));
-    }
-  }
-  const answer = decodeRow(await change(scope, 'PUT', '', config, unchanged), 'checkout');
+): Promise<{
+  readonly config: CheckoutConfig;
+  readonly configVersion: number;
+  readonly eventSecret: string | null;
+}> {
+  const body = { ...config, configVersion: read };
+  const answer = decodeRow(await change(scope, 'PUT', '', body), 'checkout');
   const { eventSecret } = answer;
   return {
     config: decodeConfig(answer.config),
+    configVersion: decodeConsoleMinorAmount(answer.configVersion, 'settings version'),
     eventSecret: eventSecret === null ? null : decodeText(eventSecret, 'event secret'),
   };
 }

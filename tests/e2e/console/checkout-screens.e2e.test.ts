@@ -70,10 +70,10 @@ async function startService() {
   const changes: { readonly path: string; readonly body: any }[] = [];
   const state = {
     config: null as any,
+    /** The version of the settings: 0 before the first save, and one more for each save. */
+    version: 0,
     secrets: 0,
     loseAnswers: 0,
-    /** The next read of the settings gets no answer. */
-    loseSettingsRead: false,
     paths: new Set<string>(),
     /** The next read of one order waits for this. It answers with the order of the request's time. */
     heldRead: null as Promise<void> | null,
@@ -142,6 +142,7 @@ async function startService() {
         body: {
           projectId: project,
           config: state.config,
+          configVersion: state.version,
           rails: Object.entries(rails).map(([rail, methods]) => ({
             rail,
             methods,
@@ -155,9 +156,19 @@ async function startService() {
       };
     }
     if (!area) {
-      const eventSecret = state.config ? null : `ces_${++state.secrets}`;
-      state.config = body;
-      return { status: 200, body: { projectId: project, config: body, eventSecret } };
+      // As the checkout: a save names the version that it read, and an older one is refused.
+      const { configVersion, ...config } = body;
+      if (!Number.isInteger(configVersion))
+        return refuse(400, 'invalid_request', 'A change has the configVersion that it read');
+      if (configVersion !== state.version)
+        return refuse(409, 'config_outdated', 'The configuration changed after it was read');
+      const eventSecret = state.version === 0 ? `ces_${++state.secrets}` : null;
+      state.config = config;
+      state.version += 1;
+      return {
+        status: 200,
+        body: { projectId: project, config, configVersion: state.version, eventSecret },
+      };
     }
     if (area === 'event-secret')
       return { status: 200, body: { projectId: project, eventSecret: `ces_${++state.secrets}` } };
@@ -185,13 +196,8 @@ async function startService() {
     const { status, body } = allowed
       ? answer(request.method!, new URL(request.url!, 'http://x'), sent ? JSON.parse(sent) : null)
       : refuse(401, 'unauthorized', 'The credential is not valid');
-    const settingsRead = request.method === 'GET' && request.url!.split('/').length === 4;
-    const lost = settingsRead
-      ? state.loseSettingsRead
-      : request.method !== 'GET' && state.loseAnswers > 0;
-    if (lost) {
-      if (settingsRead) state.loseSettingsRead = false;
-      else state.loseAnswers -= 1;
+    if (request.method !== 'GET' && state.loseAnswers > 0) {
+      state.loseAnswers -= 1;
       request.socket.destroy();
       return;
     }
@@ -223,7 +229,13 @@ async function startService() {
     order.needsReview = true;
   }
 
-  return { orders, toDecide, accounts, changes, state, receive, ...server };
+  /** Another member saves settings, so they get the next version. */
+  function saveAsAnother(config: unknown): void {
+    state.config = config;
+    state.version += 1;
+  }
+
+  return { orders, toDecide, accounts, changes, state, receive, saveAsAnother, ...server };
 }
 
 type Service = Awaited<ReturnType<typeof startService>>;
@@ -281,7 +293,7 @@ test('an owner makes the checkout of an environment and connects an account', as
   const someone = { routing: {}, eventUrl: null };
   const passkey = '**/console/step-up/webauthn/*/verify';
   await page.route(passkey, async (request) => {
-    service.state.config ??= someone;
+    if (service.state.version === 0) service.saveAsAnother(someone);
     await request.continue();
   });
   await button(page, 'Save with passkey').click();
@@ -289,6 +301,7 @@ test('an owner makes the checkout of an environment and connects an account', as
   expect(service.state.config).toBe(someone);
   await page.unroute(passkey);
   service.state.config = null;
+  service.state.version = 0;
   await button(page, 'Save with passkey').click();
   const dialog = page.getByRole('dialog');
   await visible(dialog.getByText('ces_1'));
@@ -301,7 +314,9 @@ test('an owner makes the checkout of an environment and connects an account', as
   await button(dialog, 'I saved it').click();
   expect(await asksBeforeLeaving()).toBe(false);
   const config = { routing: { card: 'stripe' }, eventUrl: 'https://shop.example.com/events' };
-  expect(service.changes).toEqual([{ path: '', body: { ...config, voucherDays: 7 } }]);
+  // The first save was refused: the other member's checkout had version 1.
+  const save = { path: '', body: { ...config, voucherDays: 7, configVersion: 0 } };
+  expect(service.changes).toEqual([save, save]);
 
   // The owner changes a method, and another member saves meanwhile. A new read of the page keeps
   // the owner's change, and the save never undoes the other member's change.
@@ -312,7 +327,7 @@ test('an owner makes the checkout of an environment and connects an account', as
     eventUrl: 'https://shop.example.com/other-events',
     identity: { issuer: 'https://login' },
   };
-  service.state.config = other;
+  service.saveAsAnother(other);
 
   await button(page, 'Connect Stripe').click();
   await visible(dialog.getByText('https://checkout.example.com/checkout/webhooks/stripe/'));
@@ -336,14 +351,15 @@ test('an owner makes the checkout of an environment and connects an account', as
   await visible(page.getByText('Another member changed these settings.'));
   expect(service.state.config).toBe(other);
 
-  // The save reads the settings first. When that read gets no answer, nothing changed.
+  // The answer of a save is lost, and the save was made. The page says that it cannot know, and a
+  // new read shows the save. A save keeps the settings that the form does not show.
   await page.reload();
   await route.selectOption('KOMOJU');
-  service.state.loseSettingsRead = true;
+  service.state.loseAnswers = 1;
   await button(page, 'Save with passkey').click();
-  await visible(page.getByText('The checkout service gave no answer. Try again.'));
-  expect(service.state.config).toBe(other);
-  // A save keeps the settings that the form does not show.
+  await visible(page.getByText('There was no answer, so the change can be made or not made.'));
+  await page.reload();
+  await expect(route).toHaveValue('komoju');
   await button(page, 'Save with passkey').click();
   await visible(page.getByText('Saved.'));
   expect(service.state.config).toEqual({
@@ -352,6 +368,24 @@ test('an owner makes the checkout of an environment and connects an account', as
     voucherDays: 7,
     identity: { issuer: 'https://login' },
   });
+
+  // The read after a save gets no answer, so the page keeps the settings that it shows. The form
+  // has the version of its own save, and the next save is not taken for the change of another.
+  let readLost = false;
+  await page.route('**/console/checkout', async (request) => {
+    if (readLost || request.request().method() !== 'GET') return request.continue();
+    readLost = true;
+    return request.abort();
+  });
+  const days = page.getByLabel('Days that a voucher stays payable');
+  await days.fill('9');
+  await button(page, 'Save with passkey').click();
+  await expect.poll(() => readLost).toBe(true);
+  await days.fill('10');
+  await button(page, 'Save with passkey').click();
+  await expect.poll(() => service.state.config.voucherDays).toBe(10);
+  await visible(page.getByText('Saved.'));
+  await page.unroute('**/console/checkout');
 
   // Another tab selects another environment. The requests of this page keep its environment.
   await page.evaluate(() => {

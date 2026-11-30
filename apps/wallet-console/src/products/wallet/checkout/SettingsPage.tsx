@@ -33,8 +33,12 @@ type Draft = {
 
 type DraftErrors = { readonly eventUrl?: string; readonly voucherDays?: string };
 
-/** A draft and the settings that it came from. A save checks that the checkout still has them. */
-type Form = { readonly base: CheckoutConfig | null; readonly draft: Draft };
+/** A draft, and the settings that it came from with their version. A save names the version. */
+type Form = {
+  readonly base: CheckoutConfig | null;
+  readonly version: number;
+  readonly draft: Draft;
+};
 
 type SaveState =
   | { readonly kind: 'idle' | 'saving' | 'saved' }
@@ -48,8 +52,8 @@ function draftOf(config: CheckoutConfig | null): Draft {
   };
 }
 
-function formOf(config: CheckoutConfig | null): Form {
-  return { base: config, draft: draftOf(config) };
+function formOf(config: CheckoutConfig | null, version: number): Form {
+  return { base: config, version, draft: draftOf(config) };
 }
 
 const same = (one: unknown, other: unknown): boolean =>
@@ -126,9 +130,9 @@ function ConfigForm(props: {
   readonly onSaved: () => Promise<void>;
 }): React.JSX.Element {
   const { settings, canManage, onSecret, onSaved } = props;
-  const { config } = settings;
+  const { config, configVersion } = settings;
   const scope = useWalletRequestScope();
-  const [form, setForm] = React.useState<Form>(() => formOf(config));
+  const [form, setForm] = React.useState<Form>(() => formOf(config, configVersion));
   const { draft } = form;
   const [errors, setErrors] = React.useState<DraftErrors>({});
   const [save, setSave] = React.useState<SaveState>({ kind: 'idle' });
@@ -136,14 +140,14 @@ function ConfigForm(props: {
   const methods = sortMethods(settings.rails.flatMap((rail) => rail.methods));
 
   // A newer read replaces a draft that the member did not change. A changed draft keeps the
-  // settings that it came from, so its save finds the change of another member.
+  // version that it came from, so the checkout refuses its save after the change of another member.
   React.useEffect(() => {
     setForm((current) =>
-      same(current.base, config) || !same(current.draft, draftOf(current.base))
+      current.version === configVersion || !same(current.draft, draftOf(current.base))
         ? current
-        : formOf(config),
+        : formOf(config, configVersion),
     );
-  }, [config]);
+  }, [config, configVersion]);
 
   function edit(change: Partial<Draft>): void {
     setForm((current) => ({ ...current, draft: { ...current.draft, ...change } }));
@@ -163,14 +167,14 @@ function ConfigForm(props: {
     if (Object.keys(found).length > 0) return;
     setSave({ kind: 'saving' });
     try {
-      const saved = await saveCheckoutConfig(scope, form.base, {
+      const saved = await saveCheckoutConfig(scope, form.version, {
         // The fields that this form does not show stay as they are.
         ...form.base,
         routing: draft.routing,
         eventUrl: draft.eventUrl.trim() || null,
         voucherDays: Number(draft.voucherDays),
       });
-      setForm(formOf(saved.config));
+      setForm(formOf(saved.config, saved.configVersion));
       if (saved.eventSecret) onSecret(saved.eventSecret);
       setSave({ kind: 'saved' });
       await onSaved();
