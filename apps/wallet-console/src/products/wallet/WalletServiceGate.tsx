@@ -287,7 +287,14 @@ function WalletProjectSetup({
 export function WalletServiceGate({ children }: { children: React.ReactNode }): React.JSX.Element {
   const { claims } = useDashboardConsoleSession();
   const selected = useDashboardSelectedContext();
-  if (!claims || !selected.project) {
+  // During an account switch the session can name the new account while the selection still names
+  // a project of the old one. A setup for that pair would enable the Wallet of a project that the
+  // account does not hold, so the gate waits for the selection of the new account.
+  if (
+    !claims ||
+    !selected.project ||
+    (selected.organization !== '' && selected.organization !== claims.orgId)
+  ) {
     return <DashboardLoadingState title={t('walletGateLoadingProject')} />;
   }
   const canEnable =
