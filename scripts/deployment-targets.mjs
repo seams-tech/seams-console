@@ -716,9 +716,9 @@ function parseBackendLane(value, laneId, releaseId, network, branch, site, conso
     site,
     applicationOrigin: site.walletSiteOrigin,
     // A former Wallet site host only redirects, but a page loaded before the move can
-    // still call the Gateway, so it stays allowed.
+    // still call the Gateway, so it stays allowed. The company site (`site.origin`) holds no
+    // Wallet code, so it is only a link target and may not call the Gateway.
     allowedOrigins: Object.freeze([
-      site.origin,
       site.walletSiteOrigin,
       ...site.formerWalletSiteOrigins,
       walletOrigin,

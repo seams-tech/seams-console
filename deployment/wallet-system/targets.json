@@ -3,7 +3,7 @@
   "staging": {
     "branch": "dev",
     "site": {
-      "origin": "https://staging.purin.io",
+      "origin": "https://staging.kiji.sh",
       "walletSiteOrigin": "https://staging.seams.sh",
       "formerWalletSiteOrigins": ["https://staging.wallet.seams.sh"],
       "googleOidcClientId": "971053349716-p52bppo1gmlei9i88naa8eta5f3ebu2l.apps.googleusercontent.com",
@@ -177,7 +177,6 @@
             "origins": {
               "gateway": "https://staging.api.seams.sh",
               "allowedCors": [
-                "https://staging.purin.io",
                 "https://staging.seams.sh",
                 "https://staging.wallet.seams.sh",
                 "https://staging.sign.seams.sh"
@@ -280,7 +279,7 @@
   "production": {
     "branch": "main",
     "site": {
-      "origin": "https://purin.io",
+      "origin": "https://kiji.sh",
       "walletSiteOrigin": "https://seams.sh",
       "formerWalletSiteOrigins": ["https://wallet.seams.sh"],
       "formerDocsOrigins": ["https://docs.wallet.seams.sh"],
@@ -299,7 +298,7 @@
           "kind": "provider_and_demo_code",
           "provider": {
             "kind": "resend",
-            "fromAddress": "info@purin.io"
+            "fromAddress": "info@seams.sh"
           }
         },
         "resources": {
@@ -437,7 +436,6 @@
               "gateway": "https://test.api.seams.sh",
               "formerGateways": ["https://test.api.wallet.seams.sh"],
               "allowedCors": [
-                "https://purin.io",
                 "https://seams.sh",
                 "https://wallet.seams.sh",
                 "https://test.sign.seams.sh"
@@ -539,7 +537,7 @@
           "kind": "email_provider",
           "provider": {
             "kind": "resend",
-            "fromAddress": "info@purin.io"
+            "fromAddress": "info@seams.sh"
           }
         },
         "resources": {
@@ -673,7 +671,6 @@
               "gateway": "https://api.seams.sh",
               "formerGateways": ["https://api.wallet.seams.sh"],
               "allowedCors": [
-                "https://purin.io",
                 "https://seams.sh",
                 "https://wallet.seams.sh",
                 "https://sign.seams.sh"

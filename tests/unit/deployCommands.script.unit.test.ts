@@ -1035,7 +1035,7 @@ test('frontend commands reject backend-only operations and unknown surface argum
     runCommand(frontendScript, ['plan', '--site', 'staging', '--component', 'gateway']),
     /--component must be/u,
   );
-  // The company site deploys from purin-labs/purin-monorepo.
+  // The company site deploys from kiji-kinetics/kiji-monorepo.
   expectFailure(
     runCommand(frontendScript, ['plan', '--site', 'staging', '--component', 'company']),
     /--component must be/u,

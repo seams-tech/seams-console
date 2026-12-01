@@ -34,7 +34,8 @@ there. The company site serves on `purin.io` from the source account. What remai
   database in the source account until it has its own accounts
   ([Refactor 260](refactor-260-console-split.md)). Do not retire them before that. Pantry
   removed its staging environment on 2026-11-19, so `seams-sdk-d1-console-staging` can retire.
-- `info@purin.io` replaces `sales@seams.sh` and `confirm@seams.sh`.
+- `info@purin.io` replaced `sales@seams.sh` and `confirm@seams.sh`. Since 2026-12-01 Seams mail is
+  from `info@seams.sh`: Seams Wallet sends it, so it belongs to the `seamsadmin` account.
 - No host is renamed in the source account first.
 - Decided later on 2026-11-20: the Seams Wallet and its Console become one separate product
   on `console.seams.sh`, and the Console code moves out of this repository to the
@@ -160,7 +161,8 @@ Done after the cutover (2026-11-20):
   and in the 24 GitHub environments.
 - `purin.io` has Email Routing in the source account. `info@purin.io` forwards to the
   owner's address. Keep its MX and TXT records when the zone moves.
-- The contact address in the company site and the Wallet Console is `info@purin.io`.
+- The contact address in the company site and the Wallet Console was `info@purin.io`. Since
+  2026-12-01 the Wallet Console uses `info@seams.sh`, which Email Routing forwards like `confirm@`.
 - `site:deploy:env-update` writes to the environment named after the site.
 - The obsolete `regional-deployment-config` test is deleted.
 - Pantry CI names `purin-labs/monorepo` (Pantry commit, local on its `main`).

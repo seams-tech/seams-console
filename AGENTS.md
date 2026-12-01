@@ -18,8 +18,8 @@ agent session. When working under `tests/`, also read `tests/AGENTS.md`.
 ## Repo shape (the non-obvious parts)
 
 - This repository is `seams-tech/seams-console`. It moved from `purin-labs/monorepo` on
-  2026-11-21 with its environments and secrets. The Purin company site (`purin.io`) lives in
-  `purin-labs/purin-monorepo` (checkout `~/Dev/purin-labs/purin-monorepo`); commit and deploy
+  2026-11-21 with its environments and secrets. The Kiji Kinetics company site (`kiji.sh`) lives in
+  `kiji-kinetics/kiji-monorepo` (checkout `~/Dev/kiji-kinetics/kiji-monorepo`); commit and deploy
   company site work there, never here.
 - Private TypeScript applications and Console packages live in `apps/` and `packages/`. Wallet SDK, Rust/WASM, CLI, and public docs sources live in the separate `seams-wallet` repository; consume their exact package releases here.
 - ALL TypeScript tests live in the top-level `tests/` workspace (`tests/unit/`,

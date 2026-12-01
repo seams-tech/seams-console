@@ -37,7 +37,7 @@
       ],
       "emailDelivery": {
         "kind": "resend",
-        "fromAddress": "info@purin.io"
+        "fromAddress": "info@seams.sh"
       },
       "billing": {
         "enabled": true,

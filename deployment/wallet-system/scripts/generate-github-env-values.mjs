@@ -561,9 +561,6 @@ function buildTargetConfiguration(targetName, suppliedValues) {
       'SEAMS_TENANT_STORAGE_NAMESPACE',
     ) ||
     checkedInTenant.namespace;
-  const appOrigin =
-    readSuppliedValue(suppliedValues, targetName, targetName, 'VITE_APP_ORIGIN') ||
-    lane.site.origin;
   const walletOrigin =
     readSuppliedValue(suppliedValues, targetName, targetName, 'VITE_WALLET_ORIGIN') ||
     lane.walletOrigin;
@@ -604,7 +601,6 @@ function buildTargetConfiguration(targetName, suppliedValues) {
     suppliedValues,
     runtimeProfile,
     gatewayOrigin,
-    appOrigin,
     walletOrigin,
     rpId,
     nearRpcUrl,

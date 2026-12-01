@@ -147,6 +147,20 @@ function withProduction(targets: Record<string, unknown>, lanes: Record<string, 
   };
 }
 
+test('the company site is a link target that may not call a Gateway, and Seams mail is from seams.sh', async () => {
+  const { readBackendLane } = await deploymentTargetsModule;
+  for (const laneId of ['staging-testnet', 'production-testnet', 'production-mainnet']) {
+    const lane = readBackendLane(laneId);
+    if (lane.provisioning.kind !== 'provisioned') throw new Error(laneId + ' is not provisioned');
+    const { allowedCors } = lane.provisioning.gatewayDeploymentConfig.origins;
+    expect(allowedCors).not.toContain(lane.site.origin);
+    for (const origin of allowedCors) expect(new URL(origin).hostname).toMatch(/(^|\.)seams\.sh$/u);
+    if (lane.emailOtpDelivery.kind !== 'demo_code_response') {
+      expect(lane.emailOtpDelivery.provider.fromAddress).toMatch(/@seams\.sh$/u);
+    }
+  }
+});
+
 test('deployment topology preserves staging operational identities', async () => {
   const module = await deploymentTargetsModule;
   const lane = module.readBackendLane('staging-testnet');
