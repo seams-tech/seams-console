@@ -357,10 +357,7 @@ function parseAuthWorkerResource(value, label) {
 /* The accounts of the lane. `on` is one switch for three things: the Gateways trust the keys of the
    Auth Worker, the Wallet origin serves the account frame, and the Wallet document names the
    Gateway. They must change together. With the frame alone, the wallet reports a removed method to
-   an Auth Worker that cannot ask the Gateway about it, and the report is lost.
-
-   Do not turn them on with @seams/host 0.80.0 while the old email sign-in exists. A wallet that it
-   makes has no account, so the Auth Worker refuses its email code, and the Gateway sends none. */
+   an Auth Worker that cannot ask the Gateway about it, and the report is lost. */
 function parseAccounts(value, label) {
   const accounts = requireObject(value, label);
   if (accounts.kind === 'off') {
