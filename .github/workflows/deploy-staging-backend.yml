@@ -581,8 +581,12 @@ jobs:
 
   deploy_frontend:
     name: Deploy / staging-testnet / frontend
-    needs: activate
-    if: ${{ !inputs.prepare_only }}
+    # The account frame and the Gateway pin go live after the Auth Worker that they need. A lane
+    # whose Auth Worker is not ready skips its jobs, and that is no failure.
+    needs: [activate, deploy_auth_worker]
+    if: >-
+      ${{ !cancelled() && !failure() && !inputs.prepare_only
+      && needs.activate.result == 'success' }}
     uses: ./.github/workflows/deploy-staging-frontend.yml
     with:
       lane: staging-testnet

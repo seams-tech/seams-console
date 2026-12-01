@@ -113,7 +113,8 @@
                   "kind": "allocated",
                   "name": "seams-auth-staging-sin",
                   "id": "6735c9ec-ae86-491c-82e8-cc808ac083e4"
-                }
+                },
+                "accounts": { "kind": "off" }
               },
               "regions": {
                 "US": {

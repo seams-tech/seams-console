@@ -7,8 +7,10 @@ network, and tenant discovery supplies its registration credentials and RP ID.
 An unavailable mainnet lane displays an error; it never opens the testnet wallet.
 
 `/sdk/*` remains the exact installed SDK's embedded runtime and assets. The
-frontend build copies `/wallet-service/index.html` unchanged. The application
-supplies its relayer URL through SDK configuration.
+frontend build copies `/wallet-service/index.html` unchanged, except on a lane
+whose accounts are on (`resources.authWorker.accounts` in the deployment targets).
+That lane names its Gateway in the document and serves the account frame at
+`/account/`. The application supplies its relayer URL through SDK configuration.
 The build composes the optional VoiceID host assets of `@seams/host` into the Wallet host.
 Customer applications embed the shared wallet origin of their network and deploy
 no wallet host of their own. The settings app connects

@@ -4,6 +4,7 @@ import path from 'node:path';
 import process from 'node:process';
 import {
   WALLET_REGIONS,
+  accountsAuthWorker,
   requireAllocatedAuthWorker,
   requireAllocatedWalletRegions,
   DEFAULT_EMAIL_OTP_CHALLENGE_RATE_LIMIT_MAX,
@@ -343,6 +344,10 @@ export function buildAuthWorkerConfig(lane, deployment, packageRoot, environment
       wallet: { statementFactors: ['webauthn', 'email_code'], purposes: AUTH_WALLET_PURPOSES },
     }),
     AUTH_REMOVAL_SUBSCRIBERS: `${lane.gatewayOrigin}/wallet/method-removal`,
+    // The Gateway answers for a method only when it trusts this Worker.
+    ...(authWorker.accounts.kind === 'on'
+      ? { AUTH_WALLET_METHOD_SOURCE: `${lane.gatewayOrigin}/wallet/method-source` }
+      : {}),
     AUTH_EMAIL_FROM_ADDRESS: fromAddress,
     ...(testEmailDomain ? { AUTH_TEST_EMAIL_DOMAIN: testEmailDomain } : {}),
   };
@@ -578,6 +583,15 @@ function buildConfig(
   };
 }
 
+/* The Auth Worker that the Gateways of the lane trust. Without it they send each email code
+   themselves, and no account can own a wallet. */
+function addAuthWorkerTrustVars(vars, deployment) {
+  const authWorker = accountsAuthWorker(deployment);
+  if (!authWorker) return;
+  vars.AUTH_ISSUER = authWorker.origin;
+  vars.AUTH_JWKS_JSON = JSON.stringify({ keys: authWorker.accounts.trustedKeys });
+}
+
 function walletHomeCatalogJson(deployment) {
   const resources = requireAllocatedWalletRegions(deployment);
   const accountId = deploymentResourceAccountId();
@@ -618,7 +632,7 @@ function deploymentResourceAccountId() {
   return accountId;
 }
 
-function buildWorkerVars(
+export function buildWorkerVars(
   deployment,
   region,
   siteOrigin,
@@ -696,6 +710,7 @@ function buildWorkerVars(
       vars.EMAIL_OTP_SES_REGION = emailOtpDelivery.provider.region;
     }
   }
+  addAuthWorkerTrustVars(vars, deployment);
   addNearRelayerVars(vars, deployment.optional.nearRelayer);
   addOptionalStringVar(vars, 'GOOGLE_OIDC_CLIENT_ID', deployment.optional.googleOidcClientId);
   addSpeakToSignVerifierVars(vars, deployment.optional.speakToSignVerifier);

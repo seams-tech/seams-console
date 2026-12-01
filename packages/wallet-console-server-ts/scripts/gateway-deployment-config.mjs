@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+
 const RESOURCE_NAME_PATTERN = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/;
 const D1_DATABASE_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const TENANT_ID_PATTERN = /^[A-Za-z0-9](?:[A-Za-z0-9._:-]{0,126}[A-Za-z0-9])?$/;
@@ -6,6 +8,8 @@ const ED25519_PUBLIC_KEY_PATTERN = /^ed25519:[1-9A-HJ-NP-Za-km-z]+$/;
 const UNSIGNED_INTEGER_PATTERN = /^(?:0|[1-9][0-9]*)$/;
 const OUTLAYER_PROJECT_PATTERN = /^[a-z0-9._-]+\/[A-Za-z0-9._-]+$/;
 const OUTLAYER_VERSION_KEY_PATTERN = /^[0-9a-f]{64}$/;
+const TOKEN_KEY_FIELDS = Object.freeze({ kty: 'EC', crv: 'P-256', alg: 'ES256', use: 'sig' });
+const TOKEN_KEY_PART_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 
 export const GATEWAY_DEPLOYMENT_CONFIG_SCHEMA_VERSION = 6;
 export const DEFAULT_NEAR_INITIAL_BALANCE_YOCTO = '10000000000000000000000';
@@ -339,14 +343,80 @@ export function parseGatewayDeploymentResources(value) {
    which is the issuer of its tokens. Its database stays pending until the owner creates it. */
 function parseAuthWorkerResource(value, label) {
   const resource = requireObject(value, label);
-  requireExactKeys(resource, ['workerName', 'origin', 'd1'], label);
+  requireExactKeys(resource, ['workerName', 'origin', 'd1', 'accounts'], label);
   const origin = requireHttpsUrl(resource.origin, `${label}.origin`);
   if (new URL(origin).origin !== origin) throw new Error(`${label}.origin must be an origin`);
   return {
     workerName: requirePattern(resource.workerName, RESOURCE_NAME_PATTERN, `${label}.workerName`),
     origin,
     d1: parseD1Allocation(resource.d1, `${label}.d1`),
+    accounts: parseAccounts(resource.accounts, `${label}.accounts`),
   };
+}
+
+/* The accounts of the lane. `on` is one switch for three things: the Gateways trust the keys of the
+   Auth Worker, the Wallet origin serves the account frame, and the Wallet document names the
+   Gateway. They must change together. With the frame alone, the wallet reports a removed method to
+   an Auth Worker that cannot ask the Gateway about it, and the report is lost.
+
+   Do not turn them on with @seams/host 0.80.0 while the old email sign-in exists. A wallet that it
+   makes has no account, so the Auth Worker refuses its email code, and the Gateway sends none. */
+function parseAccounts(value, label) {
+  const accounts = requireObject(value, label);
+  if (accounts.kind === 'off') {
+    requireExactKeys(accounts, ['kind'], label);
+    return { kind: 'off' };
+  }
+  if (accounts.kind !== 'on') throw new Error(`${label}.kind must be off or on`);
+  requireExactKeys(accounts, ['kind', 'trustedKeys'], label);
+  if (!Array.isArray(accounts.trustedKeys) || accounts.trustedKeys.length === 0)
+    throw new Error(`${label}.trustedKeys must name a public key`);
+  const trustedKeys = accounts.trustedKeys.map((key, index) =>
+    parseTokenKey(key, `${label}.trustedKeys[${index}]`),
+  );
+  if (new Set(trustedKeys.map((key) => key.kid)).size !== trustedKeys.length)
+    throw new Error(`${label}.trustedKeys must name each key once`);
+  return { kind: 'on', trustedKeys };
+}
+
+/* The Auth Worker of a lane whose accounts are on, or null. */
+export function accountsAuthWorker(deployment) {
+  const { authWorker } = deployment.resources;
+  if (authWorker?.accounts.kind !== 'on') return null;
+  // The Wallet document names one Gateway and refuses each other host, also a former one.
+  if (deployment.origins.formerGateways?.length)
+    throw new Error(`${deployment.lane}: accounts need a lane with no former Gateway host`);
+  return requireAllocatedAuthWorker(deployment);
+}
+
+/* A public key of the Auth Worker's key set. The exact fields keep a private part out, and the ID
+   is the RFC 7638 thumbprint of the key, as the Auth Worker makes it. To rotate the key, trust both
+   keys and deploy, change the secret and deploy, then remove the old key and deploy. */
+function parseTokenKey(value, label) {
+  const key = requireObject(value, label);
+  requireExactKeys(key, ['kty', 'crv', 'x', 'y', 'kid', 'alg', 'use'], label);
+  for (const [name, expected] of Object.entries(TOKEN_KEY_FIELDS)) {
+    if (key[name] !== expected) throw new Error(`${label}.${name} must be ${expected}`);
+  }
+  const x = requirePattern(key.x, TOKEN_KEY_PART_PATTERN, `${label}.x`);
+  const y = requirePattern(key.y, TOKEN_KEY_PART_PATTERN, `${label}.y`);
+  const kid = tokenKeyThumbprint({ x, y });
+  if (key.kid !== kid) throw new Error(`${label}.kid must be the thumbprint of the key`);
+  return { ...TOKEN_KEY_FIELDS, x, y, kid };
+}
+
+/* The ID of a P-256 public key: its RFC 7638 thumbprint. */
+export function tokenKeyThumbprint({ x, y }) {
+  return createHash('sha256')
+    .update(JSON.stringify({ crv: TOKEN_KEY_FIELDS.crv, kty: TOKEN_KEY_FIELDS.kty, x, y }))
+    .digest('base64url');
+}
+
+/* True when the lane trusts this public key of its Auth Worker. */
+export function isTrustedTokenKey(accounts, key) {
+  return accounts.trustedKeys.some((trusted) =>
+    Object.entries(trusted).every(([name, value]) => key[name] === value),
+  );
 }
 
 /* The lane's Auth Worker, once its database exists. */

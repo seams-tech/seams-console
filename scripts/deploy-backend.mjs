@@ -24,7 +24,10 @@ import {
 } from './deployment-smoke.mjs';
 import {
   WALLET_REGIONS,
+  accountsAuthWorker,
+  isTrustedTokenKey,
   requireAllocatedAuthWorker,
+  tokenKeyThumbprint,
   requireAllocatedWalletRegions,
   GATEWAY_WORKER_COMPATIBILITY_DATE,
   GATEWAY_WORKER_COMPATIBILITY_FLAGS,
@@ -516,7 +519,10 @@ function writeWorkerBuildConfig(configPath, name, entry) {
 
 function preflightBackend(lane, component, environment = process.env) {
   assertLaneResourceBindings(lane, component);
-  if (component === 'auth-worker') requireAllocatedAuthWorker(requireProvisionedLane(lane));
+  if (component === 'auth-worker') {
+    const { accounts } = requireAllocatedAuthWorker(requireProvisionedLane(lane));
+    assertTrustedSigningKey(accounts, environment.AUTH_TOKEN_SIGNING_JWK);
+  }
   if (component === 'gateway' || component === 'wallet-runtime') {
     requireAllocatedWalletRegions(requireProvisionedLane(lane));
   }
@@ -1024,9 +1030,11 @@ async function deployBackend(lane, component) {
       deployTenantRootControlPlane(lane);
       return;
     case 'wallet-runtime':
+      await requireServedTrustedKeys(lane);
       deployWalletRuntime(lane);
       return;
     case 'gateway':
+      await requireServedTrustedKeys(lane);
       await deployGateway(lane);
       return;
     case 'console':
@@ -1588,6 +1596,27 @@ function deployAuthWorker(lane) {
   );
 }
 
+/* The public part of the signing key must be a key that the Gateways trust, before a Worker signs
+   with it. */
+export function assertTrustedSigningKey(accounts, signingJwk) {
+  if (accounts.kind === 'off') return;
+  const { x, y } = JSON.parse(String(signingJwk || '{}'));
+  const key = { kty: 'EC', crv: 'P-256', alg: 'ES256', use: 'sig', x, y };
+  if (!isTrustedTokenKey(accounts, { ...key, kid: tokenKeyThumbprint(key) }))
+    throw new Error('AUTH_TOKEN_SIGNING_JWK is not a key that the Gateways trust');
+}
+
+/* A Gateway that trusts a wrong key refuses each email unlock, so the running Auth Worker must
+   serve the keys of the lane before a Gateway deploys. */
+async function requireServedTrustedKeys(lane) {
+  const authWorker = accountsAuthWorker(requireProvisionedLane(lane));
+  if (!authWorker) return;
+  const url = new URL('/.well-known/jwks.json', authWorker.origin);
+  const response = await fetch(url, { signal: AbortSignal.timeout(15_000) });
+  if (!(await isAuthWorkerKeySet(response, authWorker.accounts)))
+    throw new Error(`${url} does not serve the keys that the Gateways would trust`);
+}
+
 function deployWalletRuntime(lane) {
   requireAllocatedWalletRegions(requireProvisionedLane(lane));
   for (const region of WALLET_REGIONS) deployRegionalWalletRuntime(lane, region);
@@ -1951,11 +1980,11 @@ async function smokeBackend(lane, component) {
   const checks = [];
   const consoleOrigin = lane.console.origin;
   if (component === 'auth-worker') {
-    const { origin } = requireAllocatedAuthWorker(requireProvisionedLane(lane));
+    const { origin, accounts } = requireAllocatedAuthWorker(requireProvisionedLane(lane));
     checks.push({
       name: 'Auth Worker JWKS',
       url: new URL('/.well-known/jwks.json', origin).toString(),
-      isReady: isAuthWorkerKeySet,
+      isReady: (response) => isAuthWorkerKeySet(response, accounts),
     });
   } else if (component === 'wallet-system') {
     for (const requestPath of BACKEND_SMOKE_PATHS) {
@@ -1994,11 +2023,14 @@ async function smokeBackend(lane, component) {
 }
 
 /* The key set answers at least one public key, and no private part of one. */
-async function isAuthWorkerKeySet(response) {
+export async function isAuthWorkerKeySet(response, accounts) {
   if (response.status !== 200) return false;
   const body = await response.json().catch(() => null);
   const keys = body?.keys;
-  return Array.isArray(keys) && keys.length > 0 && keys.every((key) => key && !('d' in key));
+  if (!Array.isArray(keys) || keys.length === 0) return false;
+  if (!keys.every((key) => key && !('d' in key))) return false;
+  // The Gateways trust each served key, so a token of this Worker passes there.
+  return accounts.kind === 'off' || keys.every((key) => isTrustedTokenKey(accounts, key));
 }
 
 function isDashboardConsoleCorsPreflight(dashboardOrigin, response) {

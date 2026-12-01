@@ -12,6 +12,13 @@ import {
   readFrontendSite,
   readHostRedirects,
 } from './deployment-targets.mjs';
+import {
+  accountFrameSmokeChecks,
+  accountFrameUrl,
+  pinWalletGateway,
+  walletDocumentPinCheck,
+  writeAccountFrame,
+} from './account-frame.mjs';
 import { formatFailedCheck, isFailedCheck, runReadinessChecks } from './deployment-smoke.mjs';
 import {
   assertDeploymentBranch,
@@ -250,6 +257,7 @@ function printPlan(site, component, walletLanes) {
     'wallet-host': walletLanes.flatMap((lane) => [
       `Hosted wallet (${lane.network}): ${lane.walletOrigin}`,
       `Pages project environment (${lane.network}): ${lane.walletPagesProjectEnv}`,
+      `Account frame (${lane.network}): ${accountFrameUrl(lane) ?? 'none'}`,
     ]),
   }[component];
   process.stdout.write(
@@ -324,11 +332,18 @@ function buildFrontend(site, component, walletLanes) {
     );
     copySdkAssets(output);
     copyHostPluginAssets(output);
-    fs.appendFileSync(path.join(output, '_headers'), '\n/*\n  X-Robots-Tag: noindex\n');
-    assertFile(path.join(output, 'index.html'), 'Wallet settings entry');
-    fs.writeFileSync(path.join(output, '_redirects'), '/wallet-settings /index.html 200\n');
-    assertFile(path.join(output, 'wallet-service', 'index.html'), 'wallet-service entry');
+    finishWalletHost(lane, output);
   }
+}
+
+/* The last step of a Wallet host: what the lane adds to the files of the packages. */
+export function finishWalletHost(lane, output) {
+  fs.appendFileSync(path.join(output, '_headers'), '\n/*\n  X-Robots-Tag: noindex\n');
+  assertFile(path.join(output, 'index.html'), 'Wallet settings entry');
+  fs.writeFileSync(path.join(output, '_redirects'), '/wallet-settings /index.html 200\n');
+  assertFile(path.join(output, 'wallet-service', 'index.html'), 'wallet-service entry');
+  writeAccountFrame(lane, output);
+  pinWalletGateway(lane, output);
 }
 
 function writeWalletConsoleRedirects(site) {
@@ -589,15 +604,20 @@ async function buildSmokeChecks(site, component, walletLanes) {
     ]);
   }
   return walletLanes.flatMap((lane) =>
-    smokeChecks(`wallet-${lane.network}`, lane.walletOrigin, [
-      { path: '/', isReady: walletSettingsApplicationIsReady },
-      { path: '/wallet-settings', isReady: walletSettingsApplicationIsReady },
-      '/wallet-service/index.html',
-      { path: '/wallet-assets.manifest.json', isReady: walletManifestMatchesInstalledVersion },
-      '/sdk/voiceid/host.js',
-      '/sdk/workers/router_ab_ed25519_yao_client_bg.wasm',
-    ]),
+    smokeChecks(`wallet-${lane.network}`, lane.walletOrigin, walletHostChecks(lane)),
   );
+}
+
+export function walletHostChecks(lane) {
+  return [
+    { path: '/', isReady: walletSettingsApplicationIsReady },
+    { path: '/wallet-settings', isReady: walletSettingsApplicationIsReady },
+    walletDocumentPinCheck(lane),
+    ...accountFrameSmokeChecks(lane),
+    { path: '/wallet-assets.manifest.json', isReady: walletManifestMatchesInstalledVersion },
+    '/sdk/voiceid/host.js',
+    '/sdk/workers/router_ab_ed25519_yao_client_bg.wasm',
+  ];
 }
 
 async function walletRobotsIsReady(response) {
