@@ -301,7 +301,7 @@ test('production-mainnet plan reports the provisioned mainnet service', () => {
   expect(plan.stdout).not.toContain('Required values:');
 });
 
-test('the staging Auth Worker plan names its Worker, its origin and its pending D1', () => {
+test('the staging Auth Worker plan names its Worker, its origin and its D1, and is ready', () => {
   const plan = runCommand(
     backendScript,
     ['plan', '--lane', 'staging-testnet', '--component', 'auth-worker'],
@@ -309,10 +309,10 @@ test('the staging Auth Worker plan names its Worker, its origin and its pending 
   );
   expect(plan.status).toBe(0);
   expect(plan.stdout).toContain('Auth Worker: seams-auth-staging at https://staging.auth.seams.sh');
-  expect(plan.stdout).toContain('Auth D1: seams-auth-staging-sin (pending)');
+  expect(plan.stdout).toContain('Auth D1: seams-auth-staging-sin (allocated)');
   // The deploy workflow runs only on this exact line.
-  expect(plan.stdout.split('\n')).toContain('auth-worker: D1 pending');
-  expect(plan.stdout.split('\n')).not.toContain('auth-worker: ready');
+  expect(plan.stdout.split('\n')).toContain('auth-worker: ready');
+  expect(plan.stdout.split('\n')).not.toContain('auth-worker: D1 pending');
   const production = runCommand(
     backendScript,
     ['plan', '--lane', 'production-mainnet', '--component', 'auth-worker'],
@@ -403,10 +403,11 @@ test('the Auth Worker config refuses a test domain on production, an unreserved 
     'AUTH_EMAIL_FROM_ADDRESS is required',
   );
   // A pending D1 deploys nothing.
-  const pending = readBackendLane('staging-testnet');
-  expect(() =>
-    buildAuthWorkerConfig(pending, pending.provisioning.gatewayDeploymentConfig, '/console', from),
-  ).toThrow('the Auth Worker D1 allocation is pending');
+  const pending = structuredClone(staging.deployment);
+  pending.resources.authWorker.d1 = { kind: 'pending', name: 'seams-auth-staging-sin' };
+  expect(() => buildAuthWorkerConfig(staging.lane, pending, '/console', from)).toThrow(
+    'the Auth Worker D1 allocation is pending',
+  );
 });
 
 test('a lane names its Auth Worker once, at an origin, with its own D1', () => {

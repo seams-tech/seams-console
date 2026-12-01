@@ -109,7 +109,11 @@
               "authWorker": {
                 "workerName": "seams-auth-staging",
                 "origin": "https://staging.auth.seams.sh",
-                "d1": { "kind": "pending", "name": "seams-auth-staging-sin" }
+                "d1": {
+                  "kind": "allocated",
+                  "name": "seams-auth-staging-sin",
+                  "id": "6735c9ec-ae86-491c-82e8-cc808ac083e4"
+                }
               },
               "regions": {
                 "US": {
