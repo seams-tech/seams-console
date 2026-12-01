@@ -299,6 +299,10 @@ existing enable command, retains its operation identity across reloads, and wait
 for provisioning before showing the page. Shared account pages and project creation
 remain product-neutral. Opening Wallet Console does not reverse a disabled or
 archived service or bypass membership permissions. Failed setup offers a retry.
+When the user names no project (after a sign-in or an account switch), the server chooses
+one: a project whose Wallet is enabled, then disabled, then archived, then one without a
+Wallet. A member gets only an assigned project. So this choice sets up a Wallet only in an
+account that has none.
 Each product owns its automatic onboarding. Satyr uses its separate application;
 Wallet Console does not provision Satyr or expose a Project services page. Neither
 product requires a manual enable screen. Keep the service lifecycle API for internal

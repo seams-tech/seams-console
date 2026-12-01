@@ -6,6 +6,7 @@ import {
   type ServiceProvisionCommandV1,
 } from '@seams-internal/console-shared/accountPlatform';
 import { textValue } from '@seams-internal/console-shared/accountPlatform/boundary';
+import type { ProjectServiceState } from '../account/organizationScope';
 import { secureRandomBase36 } from '../boundary';
 import {
   queryD1All,
@@ -685,6 +686,20 @@ export class D1AccountPlatformService {
     return accepted(persistedInstance(instance));
   }
 
+  /** The caller authorizes the organization. */
+  async listServiceStates(orgId: string): Promise<ReadonlyMap<string, ProjectServiceState>> {
+    const rows = await queryD1All(
+      this.database,
+      `SELECT project_id, desired_state FROM platform_service_instances
+       WHERE namespace = ?1 AND org_id = ?2 AND project_id IN (
+         SELECT id FROM projects WHERE namespace = ?1 AND org_id = ?2 AND status = 'ACTIVE')`,
+      [this.namespace, orgId],
+    );
+    return new Map(
+      rows.map((row) => [textValue(row.project_id, 'project_id'), readServiceState(row)] as const),
+    );
+  }
+
   async assertOrganizationCanBeDeleted(ctx: OrganizationAccessContext): Promise<void> {
     const authorization = await this.authorize(ctx, true);
     if (!authorization) throw new Error('scope_forbidden');
@@ -694,6 +709,17 @@ export class D1AccountPlatformService {
       [this.namespace, ctx.orgId],
     );
     if (instance) throw new Error('service_instances_exist');
+  }
+}
+
+function readServiceState(row: D1Row): ProjectServiceState {
+  switch (row.desired_state) {
+    case 'enabled':
+    case 'disabled':
+    case 'archived':
+      return row.desired_state;
+    default:
+      throw new Error('Invalid persisted service state');
   }
 }
 

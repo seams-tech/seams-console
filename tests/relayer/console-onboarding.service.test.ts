@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { NO_SERVICE_PROJECTS } from '../../packages/console-server-ts/src/account/organizationScope';
 import { createInMemoryConsoleOnboardingService } from '../../packages/console-server-ts/src/onboarding/service';
 import { createInMemoryConsoleOrgProjectService } from '../../packages/console-server-ts/src/orgProjectEnv/service';
 import { createInMemoryConsoleOrganizationAccessService } from '../../packages/console-server-ts/src/teamRbac/service';
@@ -21,6 +22,7 @@ test('organization onboarding persists the organization before bootstrapping its
   const onboarding = createInMemoryConsoleOnboardingService({
     orgProjectEnv,
     organizationAccess,
+    serviceProjects: NO_SERVICE_PROJECTS,
   });
   const ctx = {
     orgId: 'org_onboarding_owner',
@@ -28,6 +30,7 @@ test('organization onboarding persists the organization before bootstrapping its
     actorEmail: 'owner@example.com',
     actorDisplayName: 'Owner',
     projectId: null,
+    projectAccess: { kind: 'all' as const },
   };
 
   const first = await onboarding.createOnboardingOrganization(ctx, {
@@ -55,6 +58,7 @@ test('project onboarding requests a welcome email after the organization and pro
   const onboarding = createInMemoryConsoleOnboardingService({
     orgProjectEnv: createInMemoryConsoleOrgProjectService(),
     organizationAccess: createInMemoryConsoleOrganizationAccessService(),
+    serviceProjects: NO_SERVICE_PROJECTS,
     welcomeEmail,
   });
   const ctx = {
@@ -63,6 +67,7 @@ test('project onboarding requests a welcome email after the organization and pro
     actorEmail: 'ada@example.com',
     actorDisplayName: 'Ada',
     projectId: null,
+    projectAccess: { kind: 'all' as const },
   };
 
   await onboarding.createOnboardingOrganization(ctx, {

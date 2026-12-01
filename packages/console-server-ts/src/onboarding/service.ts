@@ -3,6 +3,11 @@ import type { ConsoleOrganization, ConsoleProject } from '../orgProjectEnv/types
 import type { ConsoleOrgProjectService } from '../orgProjectEnv/service';
 import type { ConsoleOrganizationAccessService } from '../teamRbac/service';
 import { isConsoleOrganizationAccessError } from '../teamRbac/errors';
+import {
+  resolveOpeningProject,
+  type ConsoleProjectAccess,
+  type ServiceProjectDirectory,
+} from '../account/organizationScope';
 import { ConsoleOnboardingError } from './errors';
 import type { ConsoleTeamSignupAlertPort } from './signupAlert';
 import type { ConsoleOnboardingWelcomeEmailPort } from './welcomeEmail';
@@ -26,6 +31,7 @@ export interface ConsoleOnboardingContext {
   readonly actorEmail: string;
   readonly actorDisplayName: string | null;
   readonly projectId: string | null;
+  readonly projectAccess: ConsoleProjectAccess;
   readonly environmentId?: never;
 }
 
@@ -51,6 +57,7 @@ export interface ConsoleOnboardingService {
 export interface InMemoryConsoleOnboardingServiceOptions {
   orgProjectEnv: ConsoleOrgProjectService;
   organizationAccess: ConsoleOrganizationAccessService;
+  serviceProjects: ServiceProjectDirectory;
   welcomeEmail?: ConsoleOnboardingWelcomeEmailPort | null;
   teamSignupAlert?: ConsoleTeamSignupAlertPort | null;
   logger?: Logger | null;
@@ -159,13 +166,12 @@ function buildCompleteOnboardingState(
 function buildOnboardingState(
   orgId: string,
   organization: ConsoleOrganization | null,
-  activeProjects: readonly ConsoleProject[],
-  requestedProjectId: string | null,
+  project: ConsoleProject | null,
+  activeProjectCount: number,
 ): ConsoleOnboardingState {
   if (!organization) return buildOrganizationOnboardingState(orgId);
-  const project = findProject(activeProjects, requestedProjectId) ?? activeProjects[0];
   if (!project) return buildProjectOnboardingState(organization);
-  return buildCompleteOnboardingState(organization, project, activeProjects.length);
+  return buildCompleteOnboardingState(organization, project, activeProjectCount);
 }
 
 function readErrorCode(error: unknown): string {
@@ -370,6 +376,7 @@ function alertSignature(alerts: ConsoleOnboardingTelemetryAlert[]): string {
 class InMemoryConsoleOnboardingService implements ConsoleOnboardingService {
   readonly #orgProjectEnv: ConsoleOrgProjectService;
   readonly #organizationAccess: ConsoleOrganizationAccessService;
+  readonly #serviceProjects: ServiceProjectDirectory;
   readonly #welcomeEmail: ConsoleOnboardingWelcomeEmailPort | null;
   readonly #teamSignupAlert: ConsoleTeamSignupAlertPort | null;
   readonly #logger: ReturnType<typeof normalizeLogger>;
@@ -382,6 +389,7 @@ class InMemoryConsoleOnboardingService implements ConsoleOnboardingService {
   constructor(options: InMemoryConsoleOnboardingServiceOptions) {
     this.#orgProjectEnv = options.orgProjectEnv;
     this.#organizationAccess = options.organizationAccess;
+    this.#serviceProjects = options.serviceProjects;
     this.#welcomeEmail = options.welcomeEmail ?? null;
     this.#teamSignupAlert = options.teamSignupAlert ?? null;
     this.#logger = normalizeLogger(options.logger);
@@ -633,9 +641,16 @@ class InMemoryConsoleOnboardingService implements ConsoleOnboardingService {
     }
     const projects = await this.#orgProjectEnv.listProjects(orgCtx);
     const activeProjects = projects.filter(isActiveProject);
+    const project = await resolveOpeningProject({
+      orgId: ctx.orgId,
+      projects: activeProjects,
+      projectAccess: ctx.projectAccess,
+      sessionProjectId: ctx.projectId,
+      serviceProjects: this.#serviceProjects,
+    });
     return {
       organization,
-      state: buildOnboardingState(ctx.orgId, organization, activeProjects, ctx.projectId),
+      state: buildOnboardingState(ctx.orgId, organization, project, activeProjects.length),
     };
   }
 

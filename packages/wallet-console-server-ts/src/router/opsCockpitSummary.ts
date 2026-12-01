@@ -19,6 +19,7 @@ import type {
   ConsoleOnboardingTelemetryAlert,
   ConsoleOnboardingTelemetrySnapshot,
 } from '@seams-internal/console-server/onboarding/index';
+import { toOnboardingContext } from '@seams-internal/console-server/router/cloudflare/accountRoutes';
 import type {
   ConsoleWebhookDeadLetter,
   ConsoleWebhookService,
@@ -161,24 +162,6 @@ function toScopedContext(claims: ConsoleAuthClaims): {
     actorUserId: claims.userId,
     ...(claims.projectId ? { projectId: claims.projectId } : {}),
     ...(claims.environmentId ? { environmentId: claims.environmentId } : {}),
-  };
-}
-
-function toOnboardingContext(claims: ConsoleAuthClaims): {
-  orgId: string;
-  actorUserId: string;
-  actorEmail: string;
-  actorDisplayName: string | null;
-  projectId: string | null;
-} {
-  return {
-    orgId: claims.orgId,
-    actorUserId: claims.userId,
-    actorEmail: String(claims.email ?? '')
-      .trim()
-      .toLowerCase(),
-    actorDisplayName: String(claims.name ?? '').trim() || null,
-    projectId: claims.projectId ?? null,
   };
 }
 

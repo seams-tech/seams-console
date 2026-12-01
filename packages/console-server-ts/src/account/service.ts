@@ -1,15 +1,16 @@
 import { generateConsoleOrganizationId } from '@seams-internal/console-shared/organizationIdentity';
-import type {
-  ConsoleOrgProjectContext,
-  ConsoleOrgProjectService,
-  ConsoleOrganization,
-} from '../orgProjectEnv';
+import type { ConsoleOrgProjectService, ConsoleOrganization } from '../orgProjectEnv';
 import type {
   ActiveOrganizationAuthorization,
   ConsoleOrganizationAccessService,
   OrganizationMembershipWithAccess,
 } from '../teamRbac';
 import { ConsoleAccountError } from './errors';
+import {
+  NO_SERVICE_PROJECTS,
+  resolveOrganizationScope,
+  toOrgProjectEnvContext,
+} from './organizationScope';
 import type {
   ConsoleAccountOrganizationAccess,
   ConsoleAccountProfile,
@@ -96,12 +97,6 @@ interface BackupEmailRecord {
   readonly updatedAt: string;
 }
 
-interface AccountOrganizationScope {
-  readonly orgId: string;
-  readonly projectId: string | null;
-  readonly onboardingComplete: boolean;
-}
-
 function normalizeString(value: unknown): string {
   return String(value ?? '').trim();
 }
@@ -131,17 +126,6 @@ function compareOrganizationUpdatedAt(
 
 function canEditPrimaryEmail(ctx: ConsoleAccountIdentityContext): boolean {
   return normalizeLower(ctx.provider) !== 'oidc';
-}
-
-function toOrgProjectEnvContext(
-  ctx: ConsoleAccountIdentityContext,
-  orgId: string,
-): ConsoleOrgProjectContext {
-  return {
-    orgId,
-    actorUserId: ctx.userId,
-    ...(ctx.projectId ? { projectId: ctx.projectId } : {}),
-  };
 }
 
 function toOrganizationAccess(
@@ -211,43 +195,6 @@ async function requireAuthorization(input: {
     );
   }
   return authorization;
-}
-
-async function resolveOrganizationScope(input: {
-  readonly ctx: ConsoleAccountIdentityContext;
-  readonly orgId: string;
-  readonly orgProjectEnv: ConsoleOrgProjectService;
-}): Promise<AccountOrganizationScope> {
-  const targetCtx = toOrgProjectEnvContext(input.ctx, input.orgId);
-  const projects = await input.orgProjectEnv.listProjects(targetCtx, { status: 'ACTIVE' });
-  const projectId =
-    projects.find((project) => project.id === input.ctx.projectId)?.id ?? projects[0]?.id ?? null;
-  return {
-    orgId: input.orgId,
-    projectId,
-    onboardingComplete: Boolean(projectId),
-  };
-}
-
-async function resolveSelectedScopeLabels(input: {
-  readonly ctx: ConsoleAccountIdentityContext;
-  readonly orgId: string;
-  readonly orgProjectEnv: ConsoleOrgProjectService;
-  readonly projectId: string | null;
-}): Promise<{ readonly projectName: string | null }> {
-  const targetCtx = toOrgProjectEnvContext(input.ctx, input.orgId);
-  let projects = [];
-  try {
-    projects = await input.orgProjectEnv.listProjects(targetCtx, { status: 'ACTIVE' });
-  } catch {
-    return { projectName: null };
-  }
-  const project = input.projectId
-    ? (projects.find((entry) => entry.id === input.projectId) ?? null)
-    : null;
-  return {
-    projectName: normalizeString(project?.name) || null,
-  };
 }
 
 class InMemoryConsoleAccountService implements ConsoleAccountService {
@@ -413,8 +360,9 @@ class InMemoryConsoleAccountService implements ConsoleAccountService {
     });
     const scope = await resolveOrganizationScope({
       ctx,
-      orgId,
+      authorization,
       orgProjectEnv: this.#options.orgProjectEnv,
+      serviceProjects: NO_SERVICE_PROJECTS,
     });
     return {
       orgId,
@@ -474,14 +422,9 @@ class InMemoryConsoleAccountService implements ConsoleAccountService {
     }
     const scope = await resolveOrganizationScope({
       ctx,
-      orgId,
+      authorization,
       orgProjectEnv: this.#options.orgProjectEnv,
-    });
-    const labels = await resolveSelectedScopeLabels({
-      ctx,
-      orgId,
-      orgProjectEnv: this.#options.orgProjectEnv,
-      projectId: scope.projectId,
+      serviceProjects: NO_SERVICE_PROJECTS,
     });
     return {
       id: organization.id,
@@ -493,7 +436,7 @@ class InMemoryConsoleAccountService implements ConsoleAccountService {
       isCurrentOrg: organization.id === ctx.orgId,
       onboardingComplete: scope.onboardingComplete,
       selectedProjectId: scope.projectId,
-      selectedProjectName: labels.projectName,
+      selectedProjectName: scope.projectName,
       ...toOrganizationAccess(authorization),
     };
   }

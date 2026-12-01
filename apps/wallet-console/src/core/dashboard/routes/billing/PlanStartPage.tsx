@@ -262,7 +262,7 @@ export function PlanStartPage(): React.JSX.Element {
     workspaceOverviewHref ??
     consoleOverviewHref({
       organization: session.claims?.orgId || selectedContext.organization,
-      project: session.claims?.projectId || selectedContext.project,
+      project: selectedContext.project,
     });
   const overviewHrefRef = React.useRef(overviewHref);
   overviewHrefRef.current = overviewHref;

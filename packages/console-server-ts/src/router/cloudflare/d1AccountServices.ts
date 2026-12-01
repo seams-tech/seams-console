@@ -193,6 +193,7 @@ export async function createCloudflareD1AccountServiceBundle(
   const onboarding = createInMemoryConsoleOnboardingService({
     orgProjectEnv: orgProjects,
     organizationAccess,
+    serviceProjects: accountPlatform,
     welcomeEmail,
     teamSignupAlert: createD1ConsoleTeamSignupAlert({
       database: options.database,
@@ -209,6 +210,7 @@ export async function createCloudflareD1AccountServiceBundle(
     now: options.now,
     orgProjectEnv: orgProjects,
     organizationAccess,
+    serviceProjects: accountPlatform,
     deletion: new D1AccountOrganizationDeletion(
       options.database,
       namespace,

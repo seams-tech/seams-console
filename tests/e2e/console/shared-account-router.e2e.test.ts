@@ -129,20 +129,22 @@ async function composeAccountRouter(database: D1DatabaseLike) {
     namespace,
     providers: createSimulatedBillingProviderAdapters(),
   });
+  const accountPlatform = new D1AccountPlatformService({ database, namespace, organizationAccess });
+  await accountPlatform.ensureSchema();
   const account = await createD1ConsoleAccountService({
     database,
     namespace,
     ensureSchema: true,
     orgProjectEnv: orgProjects,
     organizationAccess,
+    serviceProjects: accountPlatform,
     deletion: { assertOrganizationCanBeDeleted: allowEmptyOrganizationDeletion },
   });
   const onboarding = createInMemoryConsoleOnboardingService({
     orgProjectEnv: orgProjects,
     organizationAccess,
+    serviceProjects: accountPlatform,
   });
-  const accountPlatform = new D1AccountPlatformService({ database, namespace, organizationAccess });
-  await accountPlatform.ensureSchema();
   const funds = await createD1ConsoleBillingPrepaidReservationService({
     database,
     namespace,

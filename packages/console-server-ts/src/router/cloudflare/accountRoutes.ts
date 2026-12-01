@@ -262,13 +262,14 @@ function consoleClaimsEmail(claims: ConsoleAuthClaims): string {
   return `${emailUser || 'user'}@console.local`;
 }
 
-function toOnboardingContext(claims: ConsoleAuthClaims): ConsoleOnboardingContext {
+export function toOnboardingContext(claims: ConsoleAuthClaims): ConsoleOnboardingContext {
   return {
     orgId: claims.orgId,
     actorUserId: claims.userId,
     actorEmail: consoleClaimsEmail(claims),
     actorDisplayName: String(claims.name ?? '').trim() || null,
     projectId: claims.projectId ?? null,
+    projectAccess: claims.projectAccess,
   };
 }
 

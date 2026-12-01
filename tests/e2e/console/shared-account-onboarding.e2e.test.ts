@@ -291,6 +291,7 @@ async function verifyDeletion(
     now,
     orgProjectEnv: services.projects,
     organizationAccess: services.access,
+    serviceProjects: services.platform,
     deletion: new ProvisioningDuringDeletion(database),
   });
   await expect(
@@ -326,6 +327,7 @@ async function verifyDeletion(
     now,
     orgProjectEnv: services.projects,
     organizationAccess: services.access,
+    serviceProjects: services.platform,
     deletion: new BillingDuringDeletion(services.billing),
   });
   await expect(racingAccount.deleteOrganization(selectedAccount, racing.id)).rejects.toMatchObject({
@@ -373,6 +375,7 @@ test('account onboarding persists without Wallet resources and denies a revoked 
       actorEmail: 'owner@onboarding.invalid',
       actorDisplayName: 'Account owner',
       projectId: null,
+      projectAccess: { kind: 'all' as const },
     };
     const created = await first.onboarding.createOnboardingProject(onboardingContext, {
       project: { id: 'project_account_a', name: 'Platform A' },

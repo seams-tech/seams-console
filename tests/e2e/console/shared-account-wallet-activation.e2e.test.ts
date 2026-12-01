@@ -1264,6 +1264,15 @@ async function verifyAutomaticWalletSetup(
     ).toBeVisible();
     expect(transport.enableRequests).toHaveLength(2);
     await page.screenshot({ path: path.join(evidence, 'wallet-ready.png'), fullPage: true });
+    /* The session was issued before a project had a Wallet, so it names the other project. The
+       plan page still opens the project with the Wallet. */
+    await page.goto(new URL('/dashboard/billing/plan', appUrl).href);
+    await page.getByRole('link', { name: 'Open the Wallet Console', exact: true }).click();
+    await expect(
+      page.getByRole('heading', { name: 'Manage your wallets', exact: true }),
+    ).toBeVisible();
+    expect(transport.enableRequests).toHaveLength(2);
+    expect(await environmentCount(database, defaultProjectId)).toBe(0);
     await page.goto(new URL('/dashboard/overview', appUrl).href);
     await expect(page.getByRole('region', { name: 'Free plan summary' })).toContainText('30,000');
     await expect(page.getByRole('heading', { name: 'Wallet setup unavailable' })).toHaveCount(0);
@@ -1424,6 +1433,28 @@ async function verifyAutomaticWalletSetup(
     await page.goto(invitationHref);
     await page.getByRole('button', { name: 'Accept invitation', exact: true }).click();
     await expect(page.getByRole('alert')).toContainText('Invitation is already accepted');
+    /* An account opens on the project with the Wallet, and a member's account opens on an
+       assigned project. */
+    const defaultViewerId = 'default-project-viewer';
+    const defaultViewer = await product.core.organizationAccess.invite(owner, {
+      email: 'viewer@activation.invalid',
+      role: 'MEMBER',
+      projectAccess: [{ projectId: defaultProjectId, accessLevel: 'viewer' }],
+    });
+    await product.core.organizationAccess.acceptInvitation(
+      { userId: defaultViewerId, verifiedEmail: 'viewer@activation.invalid' },
+      defaultViewer.invitation.id,
+      { token: defaultViewer.token },
+    );
+    for (const [userId, openedProjectId] of [
+      [owner.actorUserId, projectId],
+      [defaultViewerId, defaultProjectId],
+    ]) {
+      const identity = { ...ownerIdentity(), userId };
+      expect(
+        await product.core.account.switchOrganizationContext(identity, owner.orgId),
+      ).toMatchObject({ projectId: openedProjectId });
+    }
     const revoked = await product.core.organizationAccess.invite(owner, {
       email: 'revoked@activation.invalid',
       role: 'MEMBER',
@@ -1506,21 +1537,34 @@ async function verifyAutomaticWalletSetup(
     ).toBeVisible();
     expect(transport.enableRequests).toHaveLength(5);
 
-    /* Open on another account opens its dashboard. Both accounts already have their Wallet
-       state, so these switches start no Wallet setup. */
+    /* Open on another account opens its dashboard, on the project of that account that uses
+       the Wallet. The original account also has a project without a Wallet, and a switch must
+       not set it up. Each check waits until the Wallet gate of the opened page is done: a page
+       that closes earlier hides the setup that it would start. */
     const switchesBeforeAccountSettings = transport.organizationSwitches.length;
+    const openedWalletGate = page.getByRole('heading', {
+      name: /^(Wallet unavailable|Production is not active|Manage your wallets)$/,
+    });
     const accountSettings = new URL('/dashboard/account-settings', appUrl).href;
     await page.goto(accountSettings);
     // The full reload of the dashboard can take longer than one assertion interval.
     await expect(originalAccount).toContainText('Current', { timeout: 15_000 });
     await secondAccount.getByRole('button', { name: 'Open', exact: true }).click();
     await expect(page).toHaveURL(/\/dashboard\/overview(?:\?|$)/);
+    await expect(openedWalletGate).toBeVisible({ timeout: 15_000 });
+    expect(transport.enableRequests).toHaveLength(5);
     await page.goto(accountSettings);
     await expect(secondAccount).toContainText('Current', { timeout: 15_000 });
     await page.reload();
     await expect(secondAccount).toContainText('Current');
     await originalAccount.getByRole('button', { name: 'Open', exact: true }).click();
     await expect(page).toHaveURL(/\/dashboard\/overview(?:\?|$)/);
+    await expect(openedWalletGate).toBeVisible({ timeout: 15_000 });
+    expect(transport.enableRequests).toHaveLength(5);
+    expect(await environmentCount(database, defaultProjectId)).toBe(0);
+    await expect(
+      page.getByText('Wallet access is disabled for this project.', { exact: false }),
+    ).toBeVisible();
     await page.goto(accountSettings);
     await expect(originalAccount).toContainText('Current', { timeout: 15_000 });
     await page.reload();

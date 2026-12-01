@@ -8,13 +8,19 @@ import {
   type D1Row,
   type D1ResultLike,
 } from '../boundary';
-import type { ConsoleOrgProjectContext, ConsoleOrgProjectService } from '../orgProjectEnv';
+import type { ConsoleOrgProjectService } from '../orgProjectEnv';
 import type {
   ActiveOrganizationAuthorization,
   ConsoleOrganizationAccessService,
   OrganizationMembershipWithAccess,
 } from '../teamRbac';
 import { ConsoleAccountError } from './errors';
+import {
+  resolveOrganizationScope,
+  toOrgProjectEnvContext,
+  type AccountOrganizationScope,
+  type ServiceProjectDirectory,
+} from './organizationScope';
 import type {
   AccountOrganizationDeletionPort,
   ConsoleAccountIdentityContext,
@@ -56,6 +62,7 @@ export interface D1ConsoleAccountServiceOptions {
   readonly orgProjectEnv: ConsoleOrgProjectService;
   readonly organizationAccess: ConsoleOrganizationAccessService;
   readonly deletion: AccountOrganizationDeletionPort;
+  readonly serviceProjects: ServiceProjectDirectory;
 }
 
 interface AccountOrganizationRow {
@@ -65,11 +72,6 @@ interface AccountOrganizationRow {
   readonly status: string;
   readonly createdAt: string;
   readonly updatedAt: string;
-}
-
-interface AccountOrganizationScope {
-  readonly projectId: string | null;
-  readonly onboardingComplete: boolean;
 }
 
 const OWNER_DELETE_SCOPE_SQL = `EXISTS (
@@ -241,17 +243,6 @@ function parseBackupEmailRow(row: D1Row): ConsoleAccountBackupEmail {
   };
 }
 
-function toOrgProjectEnvContext(
-  ctx: ConsoleAccountIdentityContext,
-  orgId: string,
-): ConsoleOrgProjectContext {
-  return {
-    orgId,
-    actorUserId: ctx.userId,
-    ...(ctx.projectId ? { projectId: ctx.projectId } : {}),
-  };
-}
-
 function toOrganizationAccess(
   authorization: ActiveOrganizationAuthorization,
 ): ConsoleAccountOrganizationAccess {
@@ -337,44 +328,6 @@ async function requireAuthorization(input: {
   return authorization;
 }
 
-async function resolveOrganizationScope(input: {
-  readonly service: D1ConsoleAccountServiceImpl;
-  readonly ctx: ConsoleAccountIdentityContext;
-  readonly orgId: string;
-}): Promise<AccountOrganizationScope> {
-  const targetCtx = toOrgProjectEnvContext(input.ctx, input.orgId);
-  const projects = await input.service.orgProjectEnv.listProjects(targetCtx, {
-    status: 'ACTIVE',
-  });
-  const projectId =
-    projects.find((project) => project.id === input.ctx.projectId)?.id ?? projects[0]?.id ?? null;
-  return {
-    projectId,
-    onboardingComplete: Boolean(projectId),
-  };
-}
-
-async function resolveSelectedScopeLabels(input: {
-  readonly service: D1ConsoleAccountServiceImpl;
-  readonly ctx: ConsoleAccountIdentityContext;
-  readonly orgId: string;
-  readonly projectId: string | null;
-}): Promise<{ readonly projectName: string | null }> {
-  const targetCtx = toOrgProjectEnvContext(input.ctx, input.orgId);
-  let projects = [];
-  try {
-    projects = await input.service.orgProjectEnv.listProjects(targetCtx, { status: 'ACTIVE' });
-  } catch {
-    return { projectName: null };
-  }
-  const project = input.projectId
-    ? (projects.find((entry) => entry.id === input.projectId) ?? null)
-    : null;
-  return {
-    projectName: normalizeString(project?.name) || null,
-  };
-}
-
 class D1ConsoleAccountServiceImpl implements ConsoleAccountD1Service {
   readonly database: D1DatabaseLike;
   readonly namespace: string;
@@ -382,6 +335,7 @@ class D1ConsoleAccountServiceImpl implements ConsoleAccountD1Service {
   readonly orgProjectEnv: ConsoleOrgProjectService;
   readonly organizationAccess: ConsoleOrganizationAccessService;
   readonly deletion: AccountOrganizationDeletionPort;
+  readonly serviceProjects: ServiceProjectDirectory;
   readonly [CONSOLE_ACCOUNT_D1_RUNTIME]: ConsoleAccountD1Runtime;
 
   constructor(options: D1ConsoleAccountServiceOptions) {
@@ -391,6 +345,7 @@ class D1ConsoleAccountServiceImpl implements ConsoleAccountD1Service {
     this.orgProjectEnv = options.orgProjectEnv;
     this.organizationAccess = options.organizationAccess;
     this.deletion = options.deletion;
+    this.serviceProjects = options.serviceProjects;
     this[CONSOLE_ACCOUNT_D1_RUNTIME] = {
       database: this.database,
       namespace: this.namespace,
@@ -695,7 +650,7 @@ class D1ConsoleAccountServiceImpl implements ConsoleAccountD1Service {
       orgId,
       userId: ctx.userId,
     });
-    const scope = await resolveOrganizationScope({ service: this, ctx, orgId });
+    const scope = await this.#resolveScope(ctx, authorization);
     return {
       orgId,
       projectId: scope.projectId,
@@ -703,6 +658,18 @@ class D1ConsoleAccountServiceImpl implements ConsoleAccountD1Service {
       platformSupport: ctx.platformSupport,
       ...toOrganizationAccess(authorization),
     };
+  }
+
+  #resolveScope(
+    ctx: ConsoleAccountIdentityContext,
+    authorization: ActiveOrganizationAuthorization,
+  ): Promise<AccountOrganizationScope> {
+    return resolveOrganizationScope({
+      ctx,
+      authorization,
+      orgProjectEnv: this.orgProjectEnv,
+      serviceProjects: this.serviceProjects,
+    });
   }
 
   async #loadOrganization(
@@ -714,17 +681,7 @@ class D1ConsoleAccountServiceImpl implements ConsoleAccountD1Service {
       orgId: organization.id,
       userId: ctx.userId,
     });
-    const scope = await resolveOrganizationScope({
-      service: this,
-      ctx,
-      orgId: organization.id,
-    });
-    const labels = await resolveSelectedScopeLabels({
-      service: this,
-      ctx,
-      orgId: organization.id,
-      projectId: scope.projectId,
-    });
+    const scope = await this.#resolveScope(ctx, authorization);
     return {
       id: organization.id,
       name: organization.name,
@@ -735,7 +692,7 @@ class D1ConsoleAccountServiceImpl implements ConsoleAccountD1Service {
       isCurrentOrg: organization.id === ctx.orgId,
       onboardingComplete: scope.onboardingComplete,
       selectedProjectId: scope.projectId,
-      selectedProjectName: labels.projectName,
+      selectedProjectName: scope.projectName,
       ...toOrganizationAccess(authorization),
     };
   }
