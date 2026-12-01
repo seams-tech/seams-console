@@ -81,8 +81,8 @@ async function withWalletHost(run: (output: string) => void | Promise<void>): Pr
 
 const read = (output: string, file: string) => readFileSync(path.join(output, file), 'utf8');
 
-test('the committed lanes, and a lane with its accounts off, serve and trust nothing', async () => {
-  const committed = ['production-mainnet', 'production-testnet', 'staging-testnet'];
+test('production, and a lane with its accounts off, serve and trust nothing', async () => {
+  const committed = ['production-mainnet', 'production-testnet'];
   const lanes = [...committed.map(readBackendLane), stagingLane({ kind: 'off' }).lane];
   for (const lane of lanes) {
     await withWalletHost((output) => {
@@ -101,6 +101,19 @@ test('the committed lanes, and a lane with its accounts off, serve and trust not
     );
     expect(paths.filter((checked) => checked.startsWith('/account/'))).toEqual([]);
   }
+});
+
+test('the committed staging lane has its accounts on, with one Gateway host', async () => {
+  const lane = readBackendLane('staging-testnet');
+  expect(lane.provisioning.gatewayDeploymentConfig.origins.formerGateways).toBeUndefined();
+  await withWalletHost((output) => {
+    finishWalletHost(lane, output);
+    expect(readdirSync(path.join(output, 'account')).sort()).toEqual([
+      'account-frame.js',
+      'index.html',
+    ]);
+  });
+  expect(workerVars(lane).AUTH_ISSUER).toBe('https://staging.auth.seams.sh');
 });
 
 test('a lane with its accounts on serves the frame, pins its Gateway and trusts the keys', async () => {

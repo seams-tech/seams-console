@@ -114,7 +114,20 @@
                   "name": "seams-auth-staging-sin",
                   "id": "6735c9ec-ae86-491c-82e8-cc808ac083e4"
                 },
-                "accounts": { "kind": "off" }
+                "accounts": {
+                  "kind": "on",
+                  "trustedKeys": [
+                    {
+                      "kty": "EC",
+                      "crv": "P-256",
+                      "x": "gG-QQR5eXYCXlTCtWSBThwgaY1oa4asAut8c_GytNlU",
+                      "y": "qY5AikLtHWYB__gp5E9wu8FkrH_G6MemKtk1HorXBxM",
+                      "kid": "jW3JJZwyJs7ZCBLAcPhqYCs4IeaH3sIrPh6wpfXB8Fo",
+                      "alg": "ES256",
+                      "use": "sig"
+                    }
+                  ]
+                }
               },
               "regions": {
                 "US": {
@@ -163,7 +176,6 @@
             },
             "origins": {
               "gateway": "https://staging.api.seams.sh",
-              "formerGateways": ["https://staging.api.wallet.seams.sh"],
               "allowedCors": [
                 "https://staging.purin.io",
                 "https://staging.seams.sh",
