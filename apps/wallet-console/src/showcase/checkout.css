@@ -3,7 +3,6 @@
    green --checkout-accent* and --checkout-tint properties from the palette in
    checkoutAppearance.ts, which the wallet approval that follows also takes. */
 .showcase-stage,
-.checkout-page,
 .seams-transaction-review-content.checkout-review {
   --checkout-ink: #171717;
   --checkout-muted: #737373;
@@ -64,8 +63,7 @@ dialog:not([open]) .checkout-review-slot {
   text-transform: uppercase;
 }
 
-.checkout-review small,
-.checkout-page small {
+.checkout-review small {
   display: block;
   color: var(--checkout-muted);
   font-size: 11px;

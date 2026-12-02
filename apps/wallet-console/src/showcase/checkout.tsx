@@ -10,13 +10,16 @@ import type { TransactionReviewControls } from '@seams/mpc-wallet/react';
 import { CheckoutSession } from './checkoutSession';
 import {
   cart,
+  expressCents,
+  formatBalance,
   formatPrice,
-  oneOfEach,
+  formatTokenAmount,
   shop,
+  subtotalCents,
+  totalCents,
   type CheckoutChoice,
   type Delivery,
 } from './checkoutCart';
-import { CheckoutPayment, ShipTo } from './checkoutPanel';
 import { paymentTokens, type SampleToken } from './sampleTokens';
 import { schedulePlayback } from './playbackClock';
 import { configureModalBackdrop } from './modalBackdrop';
@@ -30,6 +33,14 @@ applyCheckoutPalette(document.documentElement);
    wallet morphs it back. When a run ends, the checkout opens again. */
 
 const reopenDelayMs = 700;
+
+function TokenBadge({ token }: { token: SampleToken }): React.JSX.Element {
+  return (
+    <span className="checkout-token" data-token={token.symbol} aria-hidden="true">
+      {token.symbol === 'JPYC' ? '¥' : '$'}
+    </span>
+  );
+}
 
 function Checkout(): React.JSX.Element {
   const [run, setRun] = React.useState(0);
@@ -55,7 +66,7 @@ function CheckoutReview({ onFinish }: { onFinish: () => void }): React.JSX.Eleme
     return next.dispose;
   }, [onFinish]);
   if (!session) return null;
-  const choice: CheckoutChoice = { quantities: oneOfEach, token, delivery };
+  const choice: CheckoutChoice = { token, delivery };
   return createPortal(
     <section
       className="seams-transaction-review-content checkout-review"
@@ -94,29 +105,92 @@ function CheckoutPanel({
   onToken: (token: SampleToken) => void;
   controls: TransactionReviewControls;
 }): React.JSX.Element {
+  const total = totalCents(choice.delivery);
   return (
     <>
       <ul className="checkout-items" aria-label={t('yourCart')}>
-        {cart.map((item, index) => (
+        {cart.map((item) => (
           <li key={item.id}>
             <img src={item.thumb} alt="" width={44} height={44} />
             <span>
               {t('productBaumkuchen')}
-              <small>
-                {item.flavor} · ×{choice.quantities[index]}
-              </small>
+              <small>{item.flavor} · ×1</small>
             </span>
             <span>{formatPrice(item.cents)}</span>
           </li>
         ))}
       </ul>
-      <ShipTo />
-      <CheckoutPayment
-        choice={choice}
-        onDelivery={onDelivery}
-        onToken={onToken}
-        onPay={controls.continueToWallet}
-      />
+      <dl className="checkout-ship">
+        <dt>{t('shipTo')}</dt>
+        <dd>
+          {t('sampleCustomer')}
+          <small>{t('sampleAddress')}</small>
+        </dd>
+      </dl>
+      <fieldset className="checkout-choices">
+        <legend>{t('delivery')}</legend>
+        <label>
+          <input
+            type="radio"
+            name="checkout-delivery"
+            checked={choice.delivery === 'standard'}
+            onChange={() => onDelivery('standard')}
+          />
+          <span>
+            {t('standardDelivery')}
+            <small>{t('standardDays')}</small>
+          </span>
+          <strong>{t('free')}</strong>
+        </label>
+        <label>
+          <input
+            type="radio"
+            name="checkout-delivery"
+            checked={choice.delivery === 'express'}
+            onChange={() => onDelivery('express')}
+          />
+          <span>
+            {t('expressDelivery')}
+            <small>{t('expressDays')}</small>
+          </span>
+          <strong>{formatPrice(expressCents)}</strong>
+        </label>
+      </fieldset>
+      <fieldset className="checkout-choices">
+        <legend>{t('payFromWallet')}</legend>
+        {paymentTokens.map((option) => (
+          <label key={option.id}>
+            <input
+              type="radio"
+              name="checkout-token"
+              checked={choice.token.id === option.id}
+              onChange={() => onToken(option)}
+            />
+            <TokenBadge token={option} />
+            <span>
+              {option.symbol}{' '}
+              <span className="checkout-network">
+                {t('onNetwork').replaceAll('{network}', option.network)}
+              </span>
+              <small>{t('balance').replaceAll('{amount}', formatBalance(option))}</small>
+            </span>
+          </label>
+        ))}
+      </fieldset>
+      <dl className="checkout-totals">
+        <dt>{t('subtotal')}</dt>
+        <dd>{formatPrice(subtotalCents())}</dd>
+        <dt>{t('shipping')}</dt>
+        <dd>{choice.delivery === 'express' ? formatPrice(expressCents) : t('free')}</dd>
+        <dt>{t('networkFee')}</dt>
+        <dd>{t('paidByShop').replaceAll('{shop}', shop.name)}</dd>
+        <dt className="checkout-total">{t('total')}</dt>
+        <dd className="checkout-total">{formatTokenAmount(choice.token, total)}</dd>
+      </dl>
+      <button className="checkout-confirm" type="button" onClick={controls.continueToWallet}>
+        <span>{t('payTotal').replaceAll('{amount}', formatTokenAmount(choice.token, total))}</span>
+        <span aria-hidden="true">→</span>
+      </button>
     </>
   );
 }

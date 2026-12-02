@@ -272,7 +272,6 @@ export default defineConfig(() => {
           showcaseTransaction: `${appRoot}showcase/transaction/index.html`,
           showcaseVoiceId: `${appRoot}showcase/voiceid/index.html`,
           showcaseCheckout: `${appRoot}showcase/checkout/index.html`,
-          showcaseCheckoutPage: `${appRoot}showcase/checkout/page/index.html`,
           showcaseCheckoutWallet: `${appRoot}showcase/checkout/wallet/index.html`,
           showcaseMotion: `${appRoot}showcase/motion/index.html`,
           showcaseCredentials: `${appRoot}showcase/motion/credentials/index.html`,
