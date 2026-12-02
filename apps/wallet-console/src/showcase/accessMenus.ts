@@ -1,9 +1,9 @@
 import { locale, t } from '@/marketing/i18n/browser';
 import type {
-  AuthMenuLinkDeviceState,
-  AuthMenuLinkDeviceViewModel,
-  AuthMenuRecoveryViewModel,
-} from '@wallet-ui/SeamsWeb/walletIframe/host/auth-menu/domain';
+  LinkDeviceState as AuthMenuLinkDeviceState,
+  LinkDeviceViewModel as AuthMenuLinkDeviceViewModel,
+  RecoveryViewModel as AuthMenuRecoveryViewModel,
+} from '@wallet-ui/SeamsWeb/walletIframe/host/restore/domain';
 import { parseWebAuthnRpId } from '@wallet-ui/protocol/domainIds';
 import { showcaseAppearance } from './showcaseTheme';
 
