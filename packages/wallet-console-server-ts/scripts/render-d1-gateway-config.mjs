@@ -314,6 +314,8 @@ const AUTH_WALLET_PURPOSES = Object.freeze({
   wallet_unlock: { en: 'unlock your wallet', ja: 'ウォレットのロック解除' },
   transaction_sign: { en: 'approve a transaction', ja: 'トランザクションの承認' },
   export_key: { en: 'export a wallet key', ja: 'ウォレットの鍵のエクスポート' },
+  device_link: { en: 'link a new device to your wallet', ja: 'ウォレットへの新しい端末のリンク' },
+  wallet_relocation: { en: 'move your wallet to another region', ja: 'ウォレットの地域の移動' },
 });
 
 /* A name under a reserved top-level domain: no mailbox can exist there (RFC 2606, 6761). */
