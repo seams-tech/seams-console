@@ -28,6 +28,10 @@ type Phase = 'mounting' | 'review' | 'review_again' | 'preparing' | 'approval' |
 const dialogWidthCssPx = 420;
 const toastWidthCssPx = 360;
 
+/** Where the shop's checkout shows before Pay: as a card in the SDK's dialog,
+    or on the page itself, which opens the dialog only for the wallet approval. */
+type CheckoutSurface = 'dialog' | 'page';
+
 /* Drives the SDK's production overlay through the shop's own checkout card,
    its handoff to the wallet approval, and the receipt that follows. The approval runs
    in a sample-data frame that has no wallet provider, authentication or
@@ -49,7 +53,10 @@ export class CheckoutSession {
   // Set once the wallet shows its receipt; null while it still asks for approval.
   private receiptView: TransactionReceiptView | null = null;
 
-  constructor(private readonly onFinish: () => void) {
+  constructor(
+    private readonly onFinish: () => void,
+    private readonly surface: CheckoutSurface = 'dialog',
+  ) {
     this.overlay = new OverlayController({
       ensureIframe: () => this.iframe,
       // Escape or a backdrop click ends the checkout, paid or not.
@@ -58,7 +65,8 @@ export class CheckoutSession {
     this.slot = this.overlay.getTransactionReviewSlot();
     // Measure the review at its final width before the dialog opens.
     this.slot.classList.add('checkout-review-slot');
-    this.slot.hidden = false;
+    this.slot.hidden = surface === 'page';
+    if (surface === 'page') this.phase = 'review';
     this.observer = new ResizeObserver(this.resize);
     // The dialog's shell paints the card for both the review and the wallet
     // frame after the handoff, so it takes the wallet's appearance.
@@ -88,7 +96,8 @@ export class CheckoutSession {
     if (this.phase !== 'review' && this.phase !== 'review_again') return;
     this.phase = 'preparing';
     this.walletQuery = query;
-    this.iframe.src = `${import.meta.env.BASE_URL}showcase/checkout/wallet/?${query}&lang=${locale}&theme=${showcasePreset.id}`;
+    this.iframe.src = `${import.meta.env.BASE_URL}showcase/checkout/wallet/?${query}&surface=${this.surface}&lang=${locale}&theme=${showcasePreset.id}`;
+    this.resize();
   };
 
   readonly cancel = (): void => this.finish();
@@ -107,10 +116,34 @@ export class CheckoutSession {
   private readonly resize = (): void => {
     if (this.phase === 'closed' || this.phase === 'mounting') return;
     const reviewing = this.phase !== 'approval';
-    const content = this.slot.firstElementChild;
-    if (!content) return;
-    if (reviewing && !this.slot.hidden) {
-      this.reviewHeightCssPx = content.getBoundingClientRect().height;
+    // On the page, the dialog opens only for the wallet. While the wallet
+    // frame loads, the SDK keeps a provisional dialog hidden. It takes the
+    // tallest size the dialog may have, so the frame measures its whole card.
+    if (reviewing && this.surface === 'page') {
+      const presentation = modalWalletIframeSurfacePresentation(t('walletApproval'));
+      const tallest = dialogGeometry(presentation, window.innerHeight);
+      if (this.phase !== 'preparing' || !tallest) {
+        this.overlay.apply({ kind: 'hidden' });
+        return;
+      }
+      this.overlay.apply({
+        kind: 'compact_request_modal',
+        presentation,
+        geometry:
+          tallest.kind === 'centered_modal'
+            ? { ...tallest, kind: 'provisional_centered_modal' }
+            : tallest,
+        focusTrap: true,
+        identity: this.identity,
+        anchoredLayer: null,
+      });
+      return;
+    }
+    // The card keeps its last height while the SDK hides it for the wallet.
+    if (reviewing) {
+      const content = this.slot.firstElementChild;
+      if (!content) return;
+      if (!this.slot.hidden) this.reviewHeightCssPx = content.getBoundingClientRect().height;
     }
     if (this.receiptView === 'toast') {
       this.overlay.apply({
@@ -238,17 +271,25 @@ function dialogGeometry(
   presentation: ReturnType<typeof modalWalletIframeSurfacePresentation>,
   heightCssPx: number,
 ): WalletIframeModalGeometry | null {
-  const geometry = measuredWalletIframeSurfaceGeometry(
-    presentation,
-    {
-      widthCssPx: window.innerWidth,
-      heightCssPx: window.innerHeight,
-      offsetLeftCssPx: 0,
-      offsetTopCssPx: 0,
-    },
-    { widthCssPx: dialogWidthCssPx, heightCssPx },
-  );
+  const geometry = measuredWalletIframeSurfaceGeometry(presentation, viewport(), {
+    widthCssPx: dialogWidthCssPx,
+    heightCssPx,
+  });
   return isWalletIframeModalGeometry(geometry) ? geometry : null;
+}
+
+function viewport(): {
+  widthCssPx: number;
+  heightCssPx: number;
+  offsetLeftCssPx: number;
+  offsetTopCssPx: number;
+} {
+  return {
+    widthCssPx: window.innerWidth,
+    heightCssPx: window.innerHeight,
+    offsetLeftCssPx: 0,
+    offsetTopCssPx: 0,
+  };
 }
 
 function toastWidth(): number {

@@ -25,14 +25,15 @@ import { tokenTransferModel } from './sampleTokens';
    receipt in the same card; the shopper can shrink it to a toast. The frame reports its card height and receipt view so the checkout
    page can place and size the overlay. Nothing is signed or sent. */
 
-const choice = choiceFrom(new URLSearchParams(location.search));
+const params = new URLSearchParams(location.search);
+const choice = choiceFrom(params);
 
 // The shop sponsors the network fee, so the shopper pays only the total. The
 // shop's panel already showed what pays, so the approval leaves out the
 // account card and fits the homepage frame.
 const payment = tokenTransferModel({
   token: choice.token,
-  amount: tokenAmount(totalCents(choice.delivery)),
+  amount: tokenAmount(totalCents(choice)),
   signer: null,
   recipient: shop.wallet,
   label: t('payShop').replaceAll('{shop}', shop.name),
@@ -97,9 +98,10 @@ const handle = mountConfirmationSurface({
   model: model(),
   onClosed: () => {},
 });
-// After the review handoff the checkout dialog's shell paints the card; this
-// keeps the card inside the frame transparent so only one card shows.
-handle.element.setAttribute('data-seams-review-frame', '');
+// After the card checkout's review handoff, the dialog's shell paints the card;
+// this keeps the card inside the frame transparent so only one card shows. The
+// full page opens the dialog without a review, so there the card paints itself.
+if (params.get('surface') !== 'page') handle.element.setAttribute('data-seams-review-frame', '');
 // Content that changes height, such as opening the transaction details, asks
 // its host for room first. As the SDK's own wallet frame does, pin the card to
 // its target height so the checkout page hears one height and eases once, then
