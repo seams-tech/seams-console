@@ -376,8 +376,10 @@ test('the Auth Worker config binds its D1 and the Console, and names the wallet 
   expect(Object.keys(audiences.wallet.purposes).sort()).toEqual([
     'add_to_wallet',
     'create_wallet',
+    'device_link',
     'export_key',
     'transaction_sign',
+    'wallet_relocation',
     'wallet_unlock',
   ]);
   // The key set of a token is only public: no secret is a variable.
