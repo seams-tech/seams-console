@@ -439,6 +439,18 @@ test('frontend plan runs without deployment secrets', () => {
   expect(result.status).toBe(0);
   expect(result.stdout).toContain('Origin: https://docs.seams.sh');
   expect(result.stdout).toContain('Pages project environment: CF_PAGES_PROJECT_WALLET_DOCS');
+
+  const all = runCommand(
+    frontendScript,
+    ['plan', '--site', 'staging', '--component', 'all'],
+    environmentWithoutDeploymentSecrets(),
+  );
+  expect(all.status).toBe(0);
+  const position = (surface: string) =>
+    all.stdout.indexOf(`Frontend deployment plan: staging/${surface}\n`);
+  // The account frame of the Wallet host goes live before the pages that need it.
+  expect(position('wallet-host')).toBeGreaterThan(0);
+  expect(position('wallet-host')).toBeLessThan(position('wallet-site'));
 });
 
 test('wallet host smoke requires the exact installed wallet package version', async () => {

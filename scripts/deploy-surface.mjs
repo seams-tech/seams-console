@@ -49,7 +49,9 @@ const HOST_REDIRECTS_WORKER = path.join(
 );
 const HOST_REDIRECTS_COMPATIBILITY_DATE = '2026-11-01';
 const HOST_RELEASE_DEPLOY_ATTEMPTS = 8;
-const SURFACES = Object.freeze(['wallet-console', 'wallet-docs', 'wallet-site', 'wallet-host']);
+// The Wallet host goes before the site: its account frame serves the pages of the last release,
+// and the pages of a new release need its new frame.
+const SURFACES = Object.freeze(['wallet-console', 'wallet-docs', 'wallet-host', 'wallet-site']);
 const COMPONENTS = Object.freeze(['all', ...SURFACES]);
 
 function isDirectInvocation() {
