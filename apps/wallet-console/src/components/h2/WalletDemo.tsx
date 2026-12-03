@@ -4,7 +4,12 @@ import type { MessageKey } from '@/marketing/i18n/catalog';
 import React from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { Theme, useSeams, type HostedAuthMenuMode } from '@seams/mpc-wallet/react';
-import { FrontendRuntimeProvider, FrontendSdkProvider } from '@/context/frontendRuntime';
+import {
+  FrontendRuntimeProvider,
+  FrontendSdkProvider,
+  useAccountWallet,
+} from '@/context/frontendRuntime';
+import { authAppearance } from '@/context/accountWallet';
 import { SITE_APPEARANCE, SITE_THEME_TOKEN_OVERRIDES } from '@/context/siteThemeOverrides';
 import { useSiteTheme } from '@/shared/hooks/useSiteTheme';
 import {
@@ -109,11 +114,15 @@ function WalletDemoContent({
   const activePreset = demoThemePreset(demoTheme);
   const activeWalletId = loginState?.isLoggedIn ? loginState.walletId || '' : '';
 
+  const accountWallet = useAccountWallet();
+
   React.useEffect(() => {
+    const appearance = demoIframeAppearance(activePreset, locale);
+    accountWallet?.auth.setAppearance(authAppearance(appearance));
     try {
-      seams.config.setAppearance(demoIframeAppearance(activePreset, locale));
+      seams.config.setAppearance(appearance);
     } catch {}
-  }, [seams, activePreset, loginState?.isLoggedIn, activeWalletId]);
+  }, [seams, accountWallet, activePreset, loginState?.isLoggedIn, activeWalletId]);
 
   // The Transactions / Account recovery screens need an unlocked wallet,
   // mirroring the carousel's own page gating.

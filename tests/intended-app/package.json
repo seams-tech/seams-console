@@ -7,8 +7,8 @@
     "type-check": "tsrs --noEmit"
   },
   "dependencies": {
-    "@seams/mpc-wallet": "0.82.0",
-    "@seams/wallet-connect": "0.82.0",
+    "@seams/mpc-wallet": "0.83.0",
+    "@seams/wallet-connect": "0.83.0",
     "react": "19.1.1",
     "react-dom": "19.1.1"
   },

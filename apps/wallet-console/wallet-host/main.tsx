@@ -1,10 +1,17 @@
 import { createRoot } from 'react-dom/client';
-import { SeamsWebProvider, WalletSettingsPage, TransactionReviewHost } from '@seams/mpc-wallet/react';
+import { SeamsAuthProvider } from '@seams/auth/react';
+import {
+  MpcWalletProvider,
+  SeamsWebProvider,
+  TransactionReviewHost,
+  WalletSettingsPage,
+} from '@seams/mpc-wallet/react';
 import '@seams/mpc-wallet/styles.css';
 import '@fontsource/hanken-grotesk/400.css';
 import '@fontsource/hanken-grotesk/500.css';
 import '@fontsource/hanken-grotesk/600.css';
-import { loadWalletHostConfig } from '../src/frontendConfig';
+import { buildSeamsSdkConfig, loadWalletHostDeployment } from '../src/frontendConfig';
+import { createAccountWallet } from '../src/context/accountWallet';
 import './styles.css';
 
 async function mountWalletSettings(): Promise<void> {
@@ -12,15 +19,26 @@ async function mountWalletSettings(): Promise<void> {
   if (!element) throw new Error('Missing wallet settings root');
   const root = createRoot(element);
   try {
-    const config = await loadWalletHostConfig(import.meta.env, window.location.origin);
+    const deployment = await loadWalletHostDeployment(import.meta.env, window.location.origin);
+    const config = {
+      ...buildSeamsSdkConfig(deployment),
+      appearance: { theme: { id: 'default', mode: 'light' as const } },
+    };
+    const page = (
+      <TransactionReviewHost>
+        <WalletSettingsPage />
+      </TransactionReviewHost>
+    );
+    // A lane whose accounts are on opens the wallet of the signed-in account.
+    const account = createAccountWallet(deployment, config);
     root.render(
-      <SeamsWebProvider
-        config={{ ...config, appearance: { theme: { id: 'default', mode: 'light' } } }}
-      >
-        <TransactionReviewHost>
-          <WalletSettingsPage />
-        </TransactionReviewHost>
-      </SeamsWebProvider>,
+      account ? (
+        <SeamsAuthProvider auth={account.auth}>
+          <MpcWalletProvider wallet={account.wallet}>{page}</MpcWalletProvider>
+        </SeamsAuthProvider>
+      ) : (
+        <SeamsWebProvider config={config}>{page}</SeamsWebProvider>
+      ),
     );
   } catch (error) {
     console.error('Unable to load wallet settings', error);

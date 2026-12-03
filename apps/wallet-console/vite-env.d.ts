@@ -29,6 +29,8 @@ interface ImportMetaEnv {
   readonly VITE_DEMO_CONTRACT_ID?: string;
 
   readonly VITE_WALLET_ORIGIN?: string;
+  // The origin of the account frame. Empty: the lane's accounts are off.
+  readonly VITE_ACCOUNT_ORIGIN?: string;
   readonly VITE_WALLET_SERVICE_PATH?: string;
   readonly VITE_SDK_BASE_PATH?: string;
   readonly VITE_RP_ID_BASE?: string;
@@ -51,6 +53,7 @@ interface ImportMetaEnv {
   readonly VITE_TESTNET_ROUTER_AB_NORMAL_SIGNING_WORKER_ID?: string;
   readonly VITE_TESTNET_DEMO_CONTRACT_ID?: string;
   readonly VITE_TESTNET_WALLET_ORIGIN?: string;
+  readonly VITE_TESTNET_ACCOUNT_ORIGIN?: string;
   readonly VITE_TESTNET_RP_ID_BASE?: string;
 
   readonly VITE_MAINNET_RELAYER_URL?: string;
@@ -63,6 +66,7 @@ interface ImportMetaEnv {
   readonly VITE_MAINNET_SIGNING_SESSION_PERSISTENCE_MODE?: string;
   readonly VITE_MAINNET_ROUTER_AB_NORMAL_SIGNING_WORKER_ID?: string;
   readonly VITE_MAINNET_WALLET_ORIGIN?: string;
+  readonly VITE_MAINNET_ACCOUNT_ORIGIN?: string;
   readonly VITE_MAINNET_RP_ID_BASE?: string;
 }
 

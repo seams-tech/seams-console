@@ -7,6 +7,8 @@ import { GlassBorder } from './GlassBorder';
 import { DemoTxCardSkeleton } from './DemoTxCardSkeleton';
 import { Carousel } from './Carousel/Carousel';
 import { HostedPasskeyLoginMenu } from '@/flows/demo/HostedPasskeyLoginMenu';
+import { AccountLoginMenu } from '@/flows/demo/AccountLoginMenu';
+import { useAccountWallet } from '@/context/frontendRuntime';
 import { ProfileMenuControlProvider } from '@/context/ProfileMenuControl';
 import { useDemoWalletSessionLifecycle } from '@/flows/demo/hooks/useDemoWalletSessionLifecycle';
 
@@ -128,6 +130,7 @@ export function DemoPasskeyColumn({
   settingsPresentation,
 }: DemoPasskeyColumnProps = {}) {
   const { loginState } = useSeams();
+  const accountWallet = useAccountWallet();
   const walletSessionLifecycle = useDemoWalletSessionLifecycle();
   const isDemoUnlocked = walletSessionLifecycle.kind === 'ready' && loginState?.isLoggedIn === true;
   const [internalPage, setInternalPage] = React.useState(0);
@@ -172,9 +175,13 @@ export function DemoPasskeyColumn({
         key: 'demo-auth',
         title: 'Login',
         element: () => (
-          <HostedPasskeyLoginMenu
-            defaultModeWhenNoDetectedAccount={defaultModeWhenNoDetectedAccount}
-          />
+          accountWallet ? (
+            <AccountLoginMenu defaultModeWhenNoDetectedAccount={defaultModeWhenNoDetectedAccount} />
+          ) : (
+            <HostedPasskeyLoginMenu
+              defaultModeWhenNoDetectedAccount={defaultModeWhenNoDetectedAccount}
+            />
+          )
         ),
       },
       {
@@ -209,7 +216,7 @@ export function DemoPasskeyColumn({
         ),
       },
     ],
-    [defaultModeWhenNoDetectedAccount, isDemoUnlocked],
+    [accountWallet, defaultModeWhenNoDetectedAccount, isDemoUnlocked],
   );
 
   return (

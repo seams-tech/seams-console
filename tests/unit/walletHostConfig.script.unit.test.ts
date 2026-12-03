@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { loadWalletHostConfig } from '../../apps/wallet-console/src/frontendConfig';
+import { loadWalletHostDeployment } from '../../apps/wallet-console/src/frontendConfig';
 import { readBackendLane } from '../../scripts/deployment-targets.mjs';
 
 // The frontend names each Gateway host itself. The deployment targets own the
@@ -38,17 +38,17 @@ test('hosted settings discovers only the tenant belonging to the current wallet 
   globalThis.fetch = requests.fetch.bind(requests);
   try {
     await expect(
-      loadWalletHostConfig(productionEnvironment, 'https://sign.seams.sh'),
+      loadWalletHostDeployment(productionEnvironment, 'https://sign.seams.sh'),
     ).rejects.toThrow('Tenant deployment is unavailable');
     expect(requests.urls).toEqual([discoveryUrl('production-mainnet')]);
     requests.urls.length = 0;
     await expect(
-      loadWalletHostConfig(productionEnvironment, 'https://test.sign.seams.sh'),
+      loadWalletHostDeployment(productionEnvironment, 'https://test.sign.seams.sh'),
     ).rejects.toThrow('Tenant deployment is unavailable');
     expect(requests.urls).toEqual([discoveryUrl('production-testnet')]);
     requests.urls.length = 0;
     await expect(
-      loadWalletHostConfig(productionEnvironment, 'https://unknown.example'),
+      loadWalletHostDeployment(productionEnvironment, 'https://unknown.example'),
     ).rejects.toThrow('This origin is not configured as a hosted wallet');
     expect(requests.urls).toEqual([]);
   } finally {

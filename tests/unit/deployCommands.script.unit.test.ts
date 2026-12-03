@@ -463,7 +463,7 @@ test('wallet host smoke requires the exact installed wallet package version', as
   await expect(walletManifestMatchesPackageVersion(staleManifest, '1.2.3')).resolves.toBe(false);
 });
 
-test('frontend build names the one production Console for every network', () => {
+test('frontend build names the Console and the account origin of every network', () => {
   const site = readFrontendSite('production');
   const environment: NodeJS.ProcessEnv = {};
 
@@ -486,6 +486,9 @@ test('frontend build names the one production Console for every network', () => 
   expect(resolved).not.toHaveProperty('VITE_TESTNET_CONSOLE_BASE_URL');
   expect(resolved).not.toHaveProperty('VITE_MAINNET_CONSOLE_BASE_URL');
   expect(resolved).not.toHaveProperty('VITE_PLATFORM_CONSOLE_ORIGIN');
+  // The production lanes have no accounts, so their pages keep the Wallet's own sign-in.
+  expect(resolved.VITE_TESTNET_ACCOUNT_ORIGIN).toBe('');
+  expect(resolved.VITE_MAINNET_ACCOUNT_ORIGIN).toBe('');
 
   // A staging build reads its one lane without a network prefix.
   const staging = readFrontendSite('staging');
@@ -497,6 +500,7 @@ test('frontend build names the one production Console for every network', () => 
   });
   expect(stagingResolved.VITE_CONSOLE_BASE_URL).toBe('https://console.staging.seams.sh');
   expect(stagingResolved.VITE_WALLET_CONSOLE_ORIGIN).toBe('https://console.staging.seams.sh');
+  expect(stagingResolved.VITE_ACCOUNT_ORIGIN).toBe('https://staging.sign.seams.sh');
 });
 
 test('frontend Pages headers align with hosted wallet asset policies', () => {

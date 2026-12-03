@@ -9,14 +9,14 @@ importers:
   .:
     dependencies:
       '@seams/host':
-        specifier: 0.82.0
-        version: 0.82.0(@seams/mpc-wallet@0.82.0(@seams/voice-capture@0.72.0)(@seams/wallet-connect@0.82.0(react@19.1.1)(typescript@5.8.3))(jsqr@1.4.0)(react-dom@19.1.1(react@19.1.1))(react@19.1.1))(@seams/voice-capture@0.72.0)
+        specifier: 0.83.0
+        version: 0.83.0(@seams/mpc-wallet@0.83.0(@seams/voice-capture@0.72.0)(@seams/wallet-connect@0.83.0(react@19.1.1)(typescript@5.8.3))(jsqr@1.4.0)(react-dom@19.1.1(react@19.1.1))(react@19.1.1))(@seams/voice-capture@0.72.0)
       '@seams/mpc-wallet':
-        specifier: 0.82.0
-        version: 0.82.0(@seams/voice-capture@0.72.0)(@seams/wallet-connect@0.82.0(react@19.1.1)(typescript@5.8.3))(jsqr@1.4.0)(react-dom@19.1.1(react@19.1.1))(react@19.1.1)
+        specifier: 0.83.0
+        version: 0.83.0(@seams/voice-capture@0.72.0)(@seams/wallet-connect@0.83.0(react@19.1.1)(typescript@5.8.3))(jsqr@1.4.0)(react-dom@19.1.1(react@19.1.1))(react@19.1.1)
       '@seams/wallet-connect':
-        specifier: 0.82.0
-        version: 0.82.0(react@19.1.1)(typescript@5.8.3)
+        specifier: 0.83.0
+        version: 0.83.0(react@19.1.1)(typescript@5.8.3)
     devDependencies:
       '@eslint/js':
         specifier: 9.39.2
@@ -81,18 +81,21 @@ importers:
       '@seams-internal/wallet-console-shared':
         specifier: workspace:*
         version: link:../../packages/wallet-console-shared-ts
+      '@seams/auth':
+        specifier: 0.83.0
+        version: 0.83.0(react@19.1.1)
       '@seams/host':
-        specifier: 0.82.0
-        version: 0.82.0(@seams/mpc-wallet@0.82.0(@seams/voice-capture@0.72.0)(@seams/wallet-connect@0.82.0(react@19.1.1)(typescript@5.8.3))(jsqr@1.4.0)(react-dom@19.1.1(react@19.1.1))(react@19.1.1))(@seams/voice-capture@0.72.0)
+        specifier: 0.83.0
+        version: 0.83.0(@seams/mpc-wallet@0.83.0(@seams/voice-capture@0.72.0)(@seams/wallet-connect@0.83.0(react@19.1.1)(typescript@5.8.3))(jsqr@1.4.0)(react-dom@19.1.1(react@19.1.1))(react@19.1.1))(@seams/voice-capture@0.72.0)
       '@seams/mpc-wallet':
-        specifier: 0.82.0
-        version: 0.82.0(@seams/voice-capture@0.72.0)(@seams/wallet-connect@0.82.0(react@19.1.1)(typescript@5.8.3))(jsqr@1.4.0)(react-dom@19.1.1(react@19.1.1))(react@19.1.1)
+        specifier: 0.83.0
+        version: 0.83.0(@seams/voice-capture@0.72.0)(@seams/wallet-connect@0.83.0(react@19.1.1)(typescript@5.8.3))(jsqr@1.4.0)(react-dom@19.1.1(react@19.1.1))(react@19.1.1)
       '@seams/voice-capture':
         specifier: 0.72.0
         version: 0.72.0
       '@seams/wallet-connect':
-        specifier: 0.82.0
-        version: 0.82.0(react@19.1.1)(typescript@5.8.3)
+        specifier: 0.83.0
+        version: 0.83.0(react@19.1.1)(typescript@5.8.3)
       '@tanstack/react-query':
         specifier: 5.87.1
         version: 5.87.1(react@19.1.1)
@@ -204,8 +207,8 @@ importers:
         specifier: workspace:*
         version: link:../wallet-console-shared-ts
       '@seams/host':
-        specifier: 0.82.0
-        version: 0.82.0(@seams/mpc-wallet@0.82.0(@seams/voice-capture@0.72.0)(@seams/wallet-connect@0.82.0(react@19.1.1)(typescript@5.8.3))(jsqr@1.4.0)(react-dom@19.1.1(react@19.1.1))(react@19.1.1))(@seams/voice-capture@0.72.0)
+        specifier: 0.83.0
+        version: 0.83.0(@seams/mpc-wallet@0.83.0(@seams/voice-capture@0.72.0)(@seams/wallet-connect@0.83.0(react@19.1.1)(typescript@5.8.3))(jsqr@1.4.0)(react-dom@19.1.1(react@19.1.1))(react@19.1.1))(@seams/voice-capture@0.72.0)
       bs58:
         specifier: 6.0.0
         version: 6.0.0
@@ -223,8 +226,8 @@ importers:
   packages/wallet-console-shared-ts:
     dependencies:
       '@seams/host':
-        specifier: 0.82.0
-        version: 0.82.0(@seams/mpc-wallet@0.82.0(@seams/voice-capture@0.72.0)(@seams/wallet-connect@0.82.0(react@19.1.1)(typescript@5.8.3))(jsqr@1.4.0)(react-dom@19.1.1(react@19.1.1))(react@19.1.1))(@seams/voice-capture@0.72.0)
+        specifier: 0.83.0
+        version: 0.83.0(@seams/mpc-wallet@0.83.0(@seams/voice-capture@0.72.0)(@seams/wallet-connect@0.83.0(react@19.1.1)(typescript@5.8.3))(jsqr@1.4.0)(react-dom@19.1.1(react@19.1.1))(react@19.1.1))(@seams/voice-capture@0.72.0)
 
   tests:
     devDependencies:
@@ -253,14 +256,14 @@ importers:
         specifier: workspace:*
         version: link:../packages/wallet-console-shared-ts
       '@seams/host':
-        specifier: 0.82.0
-        version: 0.82.0(@seams/mpc-wallet@0.82.0(@seams/voice-capture@0.72.0)(@seams/wallet-connect@0.82.0(react@19.1.1)(typescript@5.8.3))(jsqr@1.4.0)(react-dom@19.1.1(react@19.1.1))(react@19.1.1))(@seams/voice-capture@0.72.0)
+        specifier: 0.83.0
+        version: 0.83.0(@seams/mpc-wallet@0.83.0(@seams/voice-capture@0.72.0)(@seams/wallet-connect@0.83.0(react@19.1.1)(typescript@5.8.3))(jsqr@1.4.0)(react-dom@19.1.1(react@19.1.1))(react@19.1.1))(@seams/voice-capture@0.72.0)
       '@seams/mpc-wallet':
-        specifier: 0.82.0
-        version: 0.82.0(@seams/voice-capture@0.72.0)(@seams/wallet-connect@0.82.0(react@19.1.1)(typescript@5.8.3))(jsqr@1.4.0)(react-dom@19.1.1(react@19.1.1))(react@19.1.1)
+        specifier: 0.83.0
+        version: 0.83.0(@seams/voice-capture@0.72.0)(@seams/wallet-connect@0.83.0(react@19.1.1)(typescript@5.8.3))(jsqr@1.4.0)(react-dom@19.1.1(react@19.1.1))(react@19.1.1)
       '@seams/wallet-connect':
-        specifier: 0.82.0
-        version: 0.82.0(react@19.1.1)(typescript@5.8.3)
+        specifier: 0.83.0
+        version: 0.83.0(react@19.1.1)(typescript@5.8.3)
       '@simplewebauthn/server':
         specifier: 13.2.2
         version: 13.2.2
@@ -280,11 +283,11 @@ importers:
   tests/intended-app:
     dependencies:
       '@seams/mpc-wallet':
-        specifier: 0.82.0
-        version: 0.82.0(@seams/voice-capture@0.72.0)(@seams/wallet-connect@0.82.0(react@19.1.1)(typescript@5.8.3))(jsqr@1.4.0)(react-dom@19.1.1(react@19.1.1))(react@19.1.1)
+        specifier: 0.83.0
+        version: 0.83.0(@seams/voice-capture@0.72.0)(@seams/wallet-connect@0.83.0(react@19.1.1)(typescript@5.8.3))(jsqr@1.4.0)(react-dom@19.1.1(react@19.1.1))(react@19.1.1)
       '@seams/wallet-connect':
-        specifier: 0.82.0
-        version: 0.82.0(react@19.1.1)(typescript@5.8.3)
+        specifier: 0.83.0
+        version: 0.83.0(react@19.1.1)(typescript@5.8.3)
       react:
         specifier: 19.1.1
         version: 19.1.1
@@ -1328,19 +1331,27 @@ packages:
   '@scure/bip39@1.6.0':
     resolution: {integrity: sha512-+lF0BbLiJNwVlev4eKelw1WWLaiKXw7sSl8T6FvBlWkdX+94aGJ4o8XjUdlyhTCjd8c+B3KT3JfS8P0bLRNU6A==}
 
-  '@seams/host@0.82.0':
-    resolution: {integrity: sha512-f8uF4tbpTOGg4W/yhiG5n0HtF3+9ASvC2Y3WhvCsflxk7d1VCdCXUlSroOLp4wl3F4tlgzrcOzC7FSbbl66uYw==}
+  '@seams/auth@0.83.0':
+    resolution: {integrity: sha512-TTR0PL+bxFHV+iY477mONa1qrxe4N5+rawUPd8RtTxxKBFX36pD4yoZ0ngDVYw2xkyq5PSrhOaCOpf5S1ZjAog==}
+    peerDependencies:
+      react: '>=19.0.0'
+    peerDependenciesMeta:
+      react:
+        optional: true
+
+  '@seams/host@0.83.0':
+    resolution: {integrity: sha512-gvVKD2F2IxRu5hIUwMD5MhUPg9Wa7CBHJpXOgDAqIB5TzefpL1oArONJpKK4yg0dc+10t/5i0qrRxQ2fC8Ot/Q==}
     hasBin: true
     peerDependencies:
-      '@seams/mpc-wallet': 0.82.0
+      '@seams/mpc-wallet': 0.83.0
     peerDependenciesMeta:
       '@seams/mpc-wallet':
         optional: true
 
-  '@seams/mpc-wallet@0.82.0':
-    resolution: {integrity: sha512-JPo07eAhOF7ysbHj+05S7CtCfdPjewPdwv3ikbdSZEYnrX0s/KZDLrX3YP4wqgLH11DbwF6lWOafUIj49kwkQA==}
+  '@seams/mpc-wallet@0.83.0':
+    resolution: {integrity: sha512-9jEPwYBkjSnt4iVQ/KV2rFZJDSs65I3fYBZICGez4ZO73mB3dxXjFr9d5vkOuOzx44lxVywryrfkBKFRhA26lQ==}
     peerDependencies:
-      '@seams/wallet-connect': 0.82.0
+      '@seams/wallet-connect': 0.83.0
       jsqr: 1.4.0
       react: '>=19.0.0'
       react-dom: '>=19.0.0'
@@ -1372,8 +1383,8 @@ packages:
     resolution: {integrity: sha512-UZZpm1MOYkzEAIJcpexONcff4S2r3k0lBx6M/w1CsMdgpxbVcNKTfS2K3kr07EshpzDiOj9ckqfbsLm8huaRjw==}
     engines: {node: '>=20'}
 
-  '@seams/wallet-connect@0.82.0':
-    resolution: {integrity: sha512-h/u3yBXCwqR0C4X6XCdFWjGmAmn6EbPEFG8P4pz+0pQicFme4jkI37o8YVIugXOBYqtxKlAXJqat9hA8Cj04tg==}
+  '@seams/wallet-connect@0.83.0':
+    resolution: {integrity: sha512-iXzh+W7+vr3nSx3aUrOX+DVHqOFb8EMl9hQoUGTx4DLpeoqEStmfgCV5KUV+eXNvEZTdrpVMeUtPEqw4BbTFjg==}
     peerDependencies:
       react: '>=19.0.0'
     peerDependenciesMeta:
@@ -3434,7 +3445,13 @@ snapshots:
       '@noble/hashes': 1.8.0
       '@scure/base': 1.2.6
 
-  '@seams/host@0.82.0(@seams/mpc-wallet@0.82.0(@seams/voice-capture@0.72.0)(@seams/wallet-connect@0.82.0(react@19.1.1)(typescript@5.8.3))(jsqr@1.4.0)(react-dom@19.1.1(react@19.1.1))(react@19.1.1))(@seams/voice-capture@0.72.0)':
+  '@seams/auth@0.83.0(react@19.1.1)':
+    dependencies:
+      '@simplewebauthn/server': 13.2.2
+    optionalDependencies:
+      react: 19.1.1
+
+  '@seams/host@0.83.0(@seams/mpc-wallet@0.83.0(@seams/voice-capture@0.72.0)(@seams/wallet-connect@0.83.0(react@19.1.1)(typescript@5.8.3))(jsqr@1.4.0)(react-dom@19.1.1(react@19.1.1))(react@19.1.1))(@seams/voice-capture@0.72.0)':
     dependencies:
       '@seams/sayso-verdict': 0.2.0
       '@seams/voice-sign': 0.72.0(@seams/voice-capture@0.72.0)
@@ -3442,18 +3459,18 @@ snapshots:
       '@simplewebauthn/server': 13.2.2
       bs58: 6.0.0
     optionalDependencies:
-      '@seams/mpc-wallet': 0.82.0(@seams/voice-capture@0.72.0)(@seams/wallet-connect@0.82.0(react@19.1.1)(typescript@5.8.3))(jsqr@1.4.0)(react-dom@19.1.1(react@19.1.1))(react@19.1.1)
+      '@seams/mpc-wallet': 0.83.0(@seams/voice-capture@0.72.0)(@seams/wallet-connect@0.83.0(react@19.1.1)(typescript@5.8.3))(jsqr@1.4.0)(react-dom@19.1.1(react@19.1.1))(react@19.1.1)
     transitivePeerDependencies:
       - '@seams/voice-capture'
 
-  '@seams/mpc-wallet@0.82.0(@seams/voice-capture@0.72.0)(@seams/wallet-connect@0.82.0(react@19.1.1)(typescript@5.8.3))(jsqr@1.4.0)(react-dom@19.1.1(react@19.1.1))(react@19.1.1)':
+  '@seams/mpc-wallet@0.83.0(@seams/voice-capture@0.72.0)(@seams/wallet-connect@0.83.0(react@19.1.1)(typescript@5.8.3))(jsqr@1.4.0)(react-dom@19.1.1(react@19.1.1))(react@19.1.1)':
     dependencies:
       '@levischuck/tiny-cbor': 0.2.11
       '@near-js/types': 2.4.0
       '@seams/sayso-verdict': 0.2.0
       '@seams/voice-sign': 0.72.0(@seams/voice-capture@0.72.0)
       '@seams/voice-verdict': 0.72.0
-      '@seams/wallet-connect': 0.82.0(react@19.1.1)(typescript@5.8.3)
+      '@seams/wallet-connect': 0.83.0(react@19.1.1)(typescript@5.8.3)
       bs58: 6.0.0
       idb: 8.0.3
       preact: 10.29.8
@@ -3486,7 +3503,7 @@ snapshots:
     dependencies:
       '@noble/ciphers': 1.3.0
 
-  '@seams/wallet-connect@0.82.0(react@19.1.1)(typescript@5.8.3)':
+  '@seams/wallet-connect@0.83.0(react@19.1.1)(typescript@5.8.3)':
     dependencies:
       borsh: 1.0.0
       bs58: 6.0.0

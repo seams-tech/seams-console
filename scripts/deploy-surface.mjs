@@ -15,6 +15,7 @@ import {
 import {
   accountFrameSmokeChecks,
   accountFrameUrl,
+  accountOrigin,
   pinWalletGateway,
   walletDocumentPinCheck,
   writeAccountFrame,
@@ -460,6 +461,8 @@ export function buildFrontendEnvironment(site, frontendOrigin, sourceEnvironment
     environment[`${prefix}RELAYER_URL`] = lane.gatewayOrigin;
     environment[`${prefix}WALLET_ORIGIN`] = lane.walletOrigin;
     environment[`${prefix}RP_ID_BASE`] = new URL(lane.walletOrigin).hostname;
+    // Empty when the lane's accounts are off: its pages then keep the Wallet's own sign-in.
+    environment[`${prefix}ACCOUNT_ORIGIN`] = accountOrigin(lane) ?? '';
     environment[`${prefix}ROUTER_AB_NORMAL_SIGNING_WORKER_ID`] =
       lane.resources.signingWorker.workerName;
     requireEnvironmentValues(

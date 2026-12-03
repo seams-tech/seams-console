@@ -5,6 +5,7 @@ import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { assertTrustedSigningKey, isAuthWorkerKeySet } from '../../scripts/deploy-backend.mjs';
+import { accountOrigin } from '../../scripts/account-frame.mjs';
 import { finishWalletHost, walletHostChecks } from '../../scripts/deploy-surface.mjs';
 import { readBackendLane } from '../../scripts/deployment-targets.mjs';
 import { parseGatewayDeploymentResources } from '../../packages/wallet-console-server-ts/scripts/gateway-deployment-config.mjs';
@@ -13,8 +14,9 @@ import {
   buildWorkerVars,
 } from '../../packages/wallet-console-server-ts/scripts/render-d1-gateway-config.mjs';
 
-// The accounts of a lane are one switch: the account frame, the Gateway pin of the Wallet document
-// and the trust of the Gateways are on together, or nothing of a wallet changes.
+// The accounts of a lane are one switch: the account frame, the Gateway pin of the Wallet document,
+// the trust of the Gateways and the account origin of the lane's pages are on together, or nothing
+// of a wallet changes.
 
 process.env.CLOUDFLARE_ACCOUNT_ID ||= 'a'.repeat(32);
 
@@ -100,6 +102,7 @@ test('production, and a lane with its accounts off, serve and trust nothing', as
       typeof check === 'string' ? check : check.path,
     );
     expect(paths.filter((checked) => checked.startsWith('/account/'))).toEqual([]);
+    expect(accountOrigin(lane)).toBeNull();
   }
 });
 
@@ -177,6 +180,7 @@ test('a lane with its accounts on serves the frame, pins its Gateway and trusts 
   const vars = workerVars(lane);
   expect(vars.AUTH_ISSUER).toBe('https://staging.auth.seams.sh');
   expect(JSON.parse(vars.AUTH_JWKS_JSON)).toEqual({ keys: [KEY.publicJwk] });
+  expect(accountOrigin(lane)).toBe('https://staging.sign.seams.sh');
 });
 
 test('the Auth Worker asks the Gateway about a method only when the accounts are on', () => {

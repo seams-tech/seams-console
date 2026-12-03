@@ -1,5 +1,7 @@
 import React from 'react';
+import { SeamsAuthProvider } from '@seams/auth/react';
 import {
+  MpcWalletProvider,
   SeamsWebProvider,
   type SeamsConfigsInput,
   type SeamsWebProviderProps,
@@ -12,6 +14,7 @@ import {
   type FrontendDeployment,
   type FrontendNetwork,
 } from '@/config';
+import { createAccountWallet, type AccountWallet } from './accountWallet';
 import {
   resolveFrontendRuntimeTransition,
   resolveInitialFrontendNetwork,
@@ -142,6 +145,27 @@ export function useFrontendRuntime(): FrontendRuntimeState {
   return React.useContext(FrontendRuntimeContext);
 }
 
+const AccountWalletContext = React.createContext<AccountWallet | null>(null);
+
+/** Seams Auth and the wallet of the account, or null when the lane's accounts are off. */
+export function useAccountWallet(): AccountWallet | null {
+  return React.useContext(AccountWalletContext);
+}
+
+// One account and wallet for each network, made on the first render of its lane. Each one keeps
+// the configuration of that render; later appearance changes go through `setAppearance`.
+const accountWallets = new Map<FrontendNetwork, AccountWallet | null>();
+
+function accountWalletOf(
+  deployment: FrontendDeployment,
+  sdkConfig: SeamsConfigsInput,
+): AccountWallet | null {
+  if (!accountWallets.has(deployment.network)) {
+    accountWallets.set(deployment.network, createAccountWallet(deployment, sdkConfig));
+  }
+  return accountWallets.get(deployment.network) ?? null;
+}
+
 type FrontendSdkProviderProps = {
   children: React.ReactNode;
   network?: FrontendNetwork;
@@ -166,9 +190,21 @@ export function FrontendSdkProvider({
     }),
     [appearance, deployment],
   );
+  const account = accountWalletOf(deployment, sdkConfig);
+  if (!account) {
+    return (
+      <SeamsWebProvider theme={theme} config={sdkConfig}>
+        {children}
+      </SeamsWebProvider>
+    );
+  }
   return (
-    <SeamsWebProvider theme={theme} config={sdkConfig}>
-      {children}
-    </SeamsWebProvider>
+    <AccountWalletContext.Provider value={account}>
+      <SeamsAuthProvider auth={account.auth}>
+        <MpcWalletProvider theme={theme} wallet={account.wallet}>
+          {children}
+        </MpcWalletProvider>
+      </SeamsAuthProvider>
+    </AccountWalletContext.Provider>
   );
 }

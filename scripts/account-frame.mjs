@@ -29,8 +29,15 @@ function laneAuthWorker(lane) {
   return accountsAuthWorker(lane.provisioning.gatewayDeploymentConfig);
 }
 
+/* The origin of the account frame, which is the Wallet origin of a lane whose accounts are on,
+   or null. The pages of the lane give it to `createSeamsAuth`. */
+export function accountOrigin(lane) {
+  return laneAuthWorker(lane) ? lane.walletOrigin : null;
+}
+
 export function accountFrameUrl(lane) {
-  return laneAuthWorker(lane) ? `${lane.walletOrigin}${ACCOUNT_FRAME_PATH}` : null;
+  const origin = accountOrigin(lane);
+  return origin ? `${origin}${ACCOUNT_FRAME_PATH}` : null;
 }
 
 function frameConfig(lane) {

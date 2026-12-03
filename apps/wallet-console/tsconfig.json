@@ -21,6 +21,7 @@
       "@wallet-product/*": ["./src/products/wallet/*"],
       "@app/*": ["./src/app/*"],
       "@wallet-ui/shared-ts/*": ["../../node_modules/@seams/mpc-wallet/dist/types/shared-ts/*"],
+      "@wallet-ui/card-kit/*": ["../../node_modules/@seams/mpc-wallet/dist/types/card-kit/*"],
       "@wallet-ui/*": ["../../node_modules/@seams/mpc-wallet/dist/types/mpc-wallet/src/*"]
     }
   },

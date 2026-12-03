@@ -47,6 +47,8 @@ export type FrontendDeployment = {
   arcExplorerUrl: string;
   chains: NonNullable<SeamsConfigsInput['chains']>;
   walletOrigin: string;
+  /** The origin of the account frame. Empty: the lane's accounts are off. */
+  accountOrigin: string;
   walletServicePath: string;
   sdkBasePath: string;
   rpIdBase: string;
@@ -351,6 +353,7 @@ function buildDeployment(
     arcExplorerUrl,
     chains: buildChains(source, prefix, network, nearRpcUrl, nearExplorerUrl),
     walletOrigin,
+    accountOrigin: readEnvironmentValue(laneValues, `${prefix}ACCOUNT_ORIGIN`),
     walletServicePath: readEnvironmentValue(laneValues, `${prefix}WALLET_SERVICE_PATH`),
     sdkBasePath: readEnvironmentValue(laneValues, `${prefix}SDK_BASE_PATH`),
     rpIdBase,
@@ -552,15 +555,16 @@ export async function loadFrontendConfig(source: ImportMetaEnv): Promise<Fronten
   return hydrateSiteBindings(buildSiteConfig(source));
 }
 
-export async function loadWalletHostConfig(
+/** The deployment of the Wallet host at `origin`, with its tenant binding. */
+export async function loadWalletHostDeployment(
   source: ImportMetaEnv,
   origin: string,
-): Promise<SeamsConfigsInput> {
+): Promise<FrontendDeployment> {
   const site = buildSiteConfig(source);
   const candidates = Object.values(site.deployments);
   const deployment = candidates.find((candidate) => candidate.walletOrigin === origin);
   if (!deployment) throw new Error('This origin is not configured as a hosted wallet.');
-  return buildSeamsSdkConfig(await hydrateDeploymentBinding(deployment, origin));
+  return hydrateDeploymentBinding(deployment, origin);
 }
 
 export function getFrontendDeployment(

@@ -11,7 +11,7 @@ import {
   createCspStylesheetManager,
   getDefaultCspNonce,
 } from '@wallet-ui/core/browser/walletIframe/csp-stylesheet';
-import { appearanceTokenCssRule } from '@wallet-ui/core/signingEngine/uiConfirm/ui/appearance-token-vars';
+import { appearanceTokenCssRule } from '@wallet-ui/card-kit/src/appearance';
 import {
   mountAuthMenuSurface,
   type AuthMenuSurfaceHandle,
